@@ -12,6 +12,10 @@ export interface PeerHealth {
   framesDelta: number | null;
   /** True when remote video looks black/stalled (muted or no new frames). */
   blackCam: boolean;
+  /** Outbound encoder limited by bandwidth/cpu or high remote loss. */
+  outboundCongested: boolean;
+  /** Current outbound video backpressure step (0 = full quality). */
+  backpressureStep: number;
   lastRttMs: number | null;
   level: HealthLevel;
 }
@@ -31,6 +35,8 @@ export interface DiagPeer {
   dcState: string;
   blackCam: boolean;
   framesDelta: number | null;
+  outboundCongested: boolean;
+  backpressureStep: number;
   lastRttMs: number | null;
   level: HealthLevel;
 }
@@ -60,6 +66,7 @@ export function peerHealthLevel(p: {
   dcState: string;
   blackCam: boolean;
   dcBuffered: number;
+  outboundCongested?: boolean;
 }): HealthLevel {
   if (
     p.connection === "failed" ||
@@ -74,7 +81,8 @@ export function peerHealthLevel(p: {
     p.ice === "checking" ||
     p.dcState !== "open" ||
     p.blackCam ||
-    p.dcBuffered > 256_000
+    p.dcBuffered > 256_000 ||
+    p.outboundCongested
   ) {
     return "warn";
   }
@@ -128,12 +136,15 @@ export function buildDiagnostics(opts: {
       dcState: p.dcState,
       blackCam: p.blackCam,
       framesDelta: p.framesDelta,
+      outboundCongested: p.outboundCongested,
+      backpressureStep: p.backpressureStep,
       lastRttMs: p.lastRttMs,
       level: p.level,
     })),
     notes: [
       "No pair tokens, full session codes, or secrets included.",
       "Peer ids truncated.",
+      "backpressureStep 0 = full quality; higher = reduced bitrate/scale.",
     ],
   };
 }
@@ -167,5 +178,58 @@ export async function probeInboundVideo(
     return { framesDelta, blackCam: stalled && framesDelta === 0 };
   } catch {
     return { framesDelta: null, blackCam: false };
+  }
+}
+
+/**
+ * Detect outbound video congestion for A2 bitrate backpressure.
+ * Uses qualityLimitationReason + remote-inbound loss / RTT when available.
+ */
+export async function probeOutboundCongestion(
+  pc: RTCPeerConnection,
+): Promise<{ congested: boolean; qualityLimitation: string | null }> {
+  try {
+    const stats = await pc.getStats();
+    let congested = false;
+    let qualityLimitation: string | null = null;
+    stats.forEach((r) => {
+      if (r.type === "outbound-rtp") {
+        const row = r as RTCOutboundRtpStreamStats & {
+          qualityLimitationReason?: string;
+          mediaType?: string;
+        };
+        const isVideo =
+          row.kind === "video" || row.mediaType === "video";
+        if (!isVideo) return;
+        const q = row.qualityLimitationReason;
+        if (q === "bandwidth" || q === "cpu") {
+          congested = true;
+          qualityLimitation = q;
+        }
+      }
+      if (r.type === "remote-inbound-rtp") {
+        const row = r as RTCStats & {
+          kind?: string;
+          mediaType?: string;
+          fractionLost?: number;
+          roundTripTime?: number;
+        };
+        const isVideo =
+          row.kind === "video" || row.mediaType === "video";
+        if (!isVideo) return;
+        if (typeof row.fractionLost === "number" && row.fractionLost > 0.05) {
+          congested = true;
+        }
+        if (
+          typeof row.roundTripTime === "number" &&
+          row.roundTripTime > 0.4
+        ) {
+          congested = true;
+        }
+      }
+    });
+    return { congested, qualityLimitation };
+  } catch {
+    return { congested: false, qualityLimitation: null };
   }
 }

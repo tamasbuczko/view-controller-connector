@@ -23,8 +23,21 @@ export { Backoff } from "./backoff.js";
 export {
   buildDiagnostics,
   peerHealthLevel,
+  probeOutboundCongestion,
   summarizeHealth,
   worstLevel,
 } from "./connection-health.js";
 export type { DiagnosticsExport } from "./connection-health.js";
+export {
+  applyEncoderBackpressure,
+  BACKPRESSURE_MAX_STEP,
+  DC_BUFFER_WARN_BYTES,
+  encoderTargetsForStep,
+  localBackpressureTrigger,
+  nextBackpressureStep,
+} from "./media-backpressure.js";
+export type {
+  BackpressureSignals,
+  EncoderBackpressureTargets,
+} from "./media-backpressure.js";
 export type * from "./types.js";

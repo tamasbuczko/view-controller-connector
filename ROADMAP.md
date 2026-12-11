@@ -22,7 +22,7 @@ v0.1 core (S0–S12) remains DONE per [docs/README.md](docs/README.md).
 
 | ID | Item | Notes |
 |----|------|--------|
-| **A2** | **Bitrate / stutter backpressure** | `media-backpressure` in core; wire full auto-remediate per §0.1 stutter SLO in live Wi‑Fi soak |
+| **A2** | **Bitrate / stutter backpressure (soak)** | Core encoder steps + outbound congestion + DC/HLS trim wired; soak harness: `docs/a2-stutter-soak.md` + `view.html?soak=1` — run **5→30 min** live |
 | **A3** | **Embed docs package** | Semver npm release, changelog discipline, cold-dev &lt;4 h exit test; polish [embed-api.md](docs/embed-api.md) |
 | **A4** | **Showcase demos to “exit”** | 5‑minute scripted D1–D3 kiosk polish, gateway `/showcase/` hardening, M4 demó script |
 | **A6** | **Bridge RTSP scaffold → exit** | Browser `publishMedia` confirm on real session code; **Path A** native ingest; MQTT `sensor.updated` stub → minimal live |
@@ -32,7 +32,7 @@ v0.1 core (S0–S12) remains DONE per [docs/README.md](docs/README.md).
 
 ## Suggested next priorities
 
-1. **Close A2** — live 30‑min soak + bitrate backpressure tuned to §0.1 (then update §7 in master plan).
+1. **Close A2** — run `d1/view.html?code=…&soak=1&minutes=30` (§0.1); commit backpressure+soak if PASS; update §7.
 2. **A6 browser exit** — mint real Observer code, confirm View track with Path B stack running.
 3. **A4 demó script** — rehearse 5‑minute M4 flow on showcase (hideg közönség criterion).
 4. **A3 release** — publish `@vcc/core` + versioned artifacts; run cold quickstart timer.

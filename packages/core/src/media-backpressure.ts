@@ -12,6 +12,8 @@ export interface BackpressureSignals {
   dcBuffered: number;
   blackCam: boolean;
   framesDelta: number | null;
+  /** Outbound RTP congested (bandwidth/cpu limit or high remote loss). */
+  outboundCongested?: boolean;
   level?: HealthLevel;
 }
 
@@ -37,9 +39,13 @@ export function inboundStutter(signals: BackpressureSignals): boolean {
   );
 }
 
-/** Local link pressure (DC backlog on this peer). */
+/** Local link pressure (DC backlog, inbound stall, or outbound congestion). */
 export function localBackpressureTrigger(signals: BackpressureSignals): boolean {
-  return signals.dcBuffered > DC_BUFFER_WARN_BYTES || inboundStutter(signals);
+  return (
+    signals.dcBuffered > DC_BUFFER_WARN_BYTES ||
+    inboundStutter(signals) ||
+    Boolean(signals.outboundCongested)
+  );
 }
 
 export function meshInboundStutter(peers: BackpressureSignals[]): boolean {
@@ -53,6 +59,7 @@ export function shouldEaseBackpressure(
     (p) =>
       p.dcBuffered <= DC_BUFFER_EASE_BYTES &&
       !p.blackCam &&
+      !p.outboundCongested &&
       (p.framesDelta === null || p.framesDelta > 0),
   );
 }

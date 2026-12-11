@@ -28,6 +28,8 @@ export interface PeerHealth {
   dcBuffered: number;
   framesDelta: number | null;
   blackCam: boolean;
+  outboundCongested: boolean;
+  backpressureStep: number;
   lastRttMs: number | null;
   level: HealthLevel;
 }

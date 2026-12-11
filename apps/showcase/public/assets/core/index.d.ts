@@ -10,6 +10,10 @@ interface PeerHealth$1 {
     framesDelta: number | null;
     /** True when remote video looks black/stalled (muted or no new frames). */
     blackCam: boolean;
+    /** Outbound encoder limited by bandwidth/cpu or high remote loss. */
+    outboundCongested: boolean;
+    /** Current outbound video backpressure step (0 = full quality). */
+    backpressureStep: number;
     lastRttMs: number | null;
     level: HealthLevel$1;
 }
@@ -27,6 +31,8 @@ interface DiagPeer {
     dcState: string;
     blackCam: boolean;
     framesDelta: number | null;
+    outboundCongested: boolean;
+    backpressureStep: number;
     lastRttMs: number | null;
     level: HealthLevel$1;
 }
@@ -49,6 +55,7 @@ declare function peerHealthLevel(p: {
     dcState: string;
     blackCam: boolean;
     dcBuffered: number;
+    outboundCongested?: boolean;
 }): HealthLevel$1;
 declare function summarizeHealth(signaling: HealthLevel$1, peers: PeerHealth$1[]): ConnectionHealth$1;
 declare function buildDiagnostics(opts: {
@@ -58,6 +65,14 @@ declare function buildDiagnostics(opts: {
     signalingUrl: string;
     health: ConnectionHealth$1;
 }): DiagnosticsExport;
+/**
+ * Detect outbound video congestion for A2 bitrate backpressure.
+ * Uses qualityLimitationReason + remote-inbound loss / RTT when available.
+ */
+declare function probeOutboundCongestion(pc: RTCPeerConnection): Promise<{
+    congested: boolean;
+    qualityLimitation: string | null;
+}>;
 
 /** Locked public types — see docs/api-surface.md */
 type ConnectionMode = "1-1" | "1-n" | "n-1" | "n-n";
@@ -75,6 +90,8 @@ interface PeerHealth {
     dcBuffered: number;
     framesDelta: number | null;
     blackCam: boolean;
+    outboundCongested: boolean;
+    backpressureStep: number;
     lastRttMs: number | null;
     level: HealthLevel;
 }
@@ -436,4 +453,28 @@ declare class Backoff {
     next(): number;
 }
 
-export { Backoff, type CatalogEntry, ConflictBoard, type ConflictStrategy, type ConnectionHealth, type ConnectionMode, type Delivery, type DiagnosticsExport, type DisconnectPolicy, type GroupTemplate, type HealthLevel, type IceServersConfig, type InboundMessage, type LicenceMode, type LicenceSku, type LicenceStatus, type MediaPublication, type OutboundMessage, type PairPayload, type PairingTarget, type PeerHealth, type PublishMediaOpts, type RecordOpts, type RemoteTrackEvent, type ReplayQuery, type ReplaySession, type Role, type Session, type SessionEvents, type SessionListItem, type SessionStatus, type TopologySnapshot, VccClientError, type VccConfig, type VccError, type VccErrorCode, type VccLicenceFile, allowsPersistentQr, buildDiagnostics, canKick, createSession, evaluateLicence, parseLicenceFile, parsePairUri, peerHealthLevel, resolveLicence, shouldHideQrAfterPair, summarizeHealth, toVccError, warnLicenceStatus, worstLevel };
+/** Pure logic for outbound video encoder backpressure (A2 stutter path). */
+
+/** Matches `peerHealthLevel` warn threshold for DataChannel backlog. */
+declare const DC_BUFFER_WARN_BYTES = 256000;
+interface BackpressureSignals {
+    dcBuffered: number;
+    blackCam: boolean;
+    framesDelta: number | null;
+    /** Outbound RTP congested (bandwidth/cpu limit or high remote loss). */
+    outboundCongested?: boolean;
+    level?: HealthLevel$1;
+}
+interface EncoderBackpressureTargets {
+    maxBitrate: number;
+    scaleResolutionDownBy: number;
+}
+declare const BACKPRESSURE_MAX_STEP = 4;
+/** Local link pressure (DC backlog, inbound stall, or outbound congestion). */
+declare function localBackpressureTrigger(signals: BackpressureSignals): boolean;
+declare function nextBackpressureStep(step: number, direction: "worse" | "better"): number;
+declare function encoderTargetsForStep(step: number): EncoderBackpressureTargets;
+/** Apply encoder targets to an RTCRtpSender (no-op if unsupported). */
+declare function applyEncoderBackpressure(sender: RTCRtpSender, targets: EncoderBackpressureTargets): Promise<void>;
+
+export { BACKPRESSURE_MAX_STEP, Backoff, type BackpressureSignals, type CatalogEntry, ConflictBoard, type ConflictStrategy, type ConnectionHealth, type ConnectionMode, DC_BUFFER_WARN_BYTES, type Delivery, type DiagnosticsExport, type DisconnectPolicy, type EncoderBackpressureTargets, type GroupTemplate, type HealthLevel, type IceServersConfig, type InboundMessage, type LicenceMode, type LicenceSku, type LicenceStatus, type MediaPublication, type OutboundMessage, type PairPayload, type PairingTarget, type PeerHealth, type PublishMediaOpts, type RecordOpts, type RemoteTrackEvent, type ReplayQuery, type ReplaySession, type Role, type Session, type SessionEvents, type SessionListItem, type SessionStatus, type TopologySnapshot, VccClientError, type VccConfig, type VccError, type VccErrorCode, type VccLicenceFile, allowsPersistentQr, applyEncoderBackpressure, buildDiagnostics, canKick, createSession, encoderTargetsForStep, evaluateLicence, localBackpressureTrigger, nextBackpressureStep, parseLicenceFile, parsePairUri, peerHealthLevel, probeOutboundCongestion, resolveLicence, shouldHideQrAfterPair, summarizeHealth, toVccError, warnLicenceStatus, worstLevel };

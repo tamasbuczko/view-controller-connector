@@ -37,6 +37,15 @@ test("localBackpressureTrigger respects DC threshold and black cam", () => {
     }),
     true,
   );
+  assert.equal(
+    localBackpressureTrigger({
+      dcBuffered: 0,
+      blackCam: false,
+      framesDelta: 5,
+      outboundCongested: true,
+    }),
+    true,
+  );
 });
 
 test("inboundStutter on stalled frames", () => {
@@ -100,6 +109,17 @@ test("shouldEaseBackpressure hysteresis", () => {
         dcBuffered: DC_BUFFER_EASE_BYTES + 1,
         blackCam: false,
         framesDelta: 1,
+      },
+    ]),
+    false,
+  );
+  assert.equal(
+    shouldEaseBackpressure([
+      {
+        dcBuffered: 0,
+        blackCam: false,
+        framesDelta: 1,
+        outboundCongested: true,
       },
     ]),
     false,

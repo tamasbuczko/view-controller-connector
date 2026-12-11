@@ -18,15 +18,18 @@
     </div>
   </header>
   <div id="app"></div>
-  <script type="importmap">{"imports":{"@vcc/core":"../assets/core/index.js"}}</script>
+  <script type="importmap">{"imports":{"@vcc/core":"../assets/core/index.js?v=soak1"}}</script>
   <script type="module">
-    import { createSession } from "../assets/core/index.js";
-    import { mountView } from "../assets/ui/index.js";
-    import { buildVccConfig } from "../js/config.mjs";
-    import { resetClientSession } from "../js/demo-reset.mjs";
+    import { createSession } from "../assets/core/index.js?v=soak1";
+    import { mountView } from "../assets/ui/index.js?v=soak1";
+    import { buildVccConfig } from "../js/config.mjs?v=soak1";
+    import { resetClientSession } from "../js/demo-reset.mjs?v=soak1";
+    import { startA2StutterSoak } from "../js/a2-stutter-soak.mjs?v=soak1";
 
     const params = new URLSearchParams(location.search);
     const autoCode = params.get("code")?.trim().toUpperCase() || "";
+    const soakOn = params.get("soak") === "1" || params.get("soak") === "true";
+    const soakMinutes = Number(params.get("minutes") || "5");
     const config = buildVccConfig(params);
 
     const content = document.createElement("div");
@@ -57,6 +60,19 @@
         }
       }
     });
+
+    if (soakOn) {
+      const kick = () => startA2StutterSoak(session, { minutes: soakMinutes });
+      if (session.status === "active") kick();
+      else {
+        const off = session.on("status", (s) => {
+          if (s === "active") {
+            off();
+            kick();
+          }
+        });
+      }
+    }
 
     document.querySelector("[data-client-reset]")?.addEventListener("click", () => {
       void resetClientSession(session).then(() => location.reload());

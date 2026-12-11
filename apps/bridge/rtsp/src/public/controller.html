@@ -75,7 +75,10 @@
         const hls = new Hls({
           enableWorker: true,
           lowLatencyMode: true,
-          maxBufferLength: 8,
+          // Short live buffer; health handler trims further under backpressure.
+          maxBufferLength: 6,
+          maxMaxBufferLength: 12,
+          liveSyncDurationCount: 2,
         });
         await new Promise((resolve, reject) => {
           const onError = (_evt, data) => {
@@ -153,6 +156,29 @@
 
     session.on("error", (e) => log("error: " + e.code + " " + e.message));
     session.on("health", (h) => {
+      // A2: when WebRTC is under pressure, shrink HLS MSE buffer so captureStream
+      // feeds fewer stale frames into publishMedia.
+      if (hlsHandle && typeof hlsHandle.liveSyncDurationCount === "number") {
+        const step = Math.max(
+          0,
+          ...(h.peers || []).map((p) => p.backpressureStep || 0),
+        );
+        const maxBuf = step >= 3 ? 2 : step >= 1 ? 3 : 6;
+        try {
+          hlsHandle.config.maxBufferLength = maxBuf;
+          if (step >= 2 && video.buffered?.length) {
+            const end = video.buffered.end(video.buffered.length - 1);
+            if (end - video.currentTime > maxBuf + 1) {
+              video.currentTime = Math.max(0, end - maxBuf * 0.5);
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+        if (step > 0) {
+          log("hls backpressure step=" + step + " maxBuffer=" + maxBuf);
+        }
+      }
       // Never clobber "live" with a health pill — Views already receive media.
       if (statusEl.textContent === "live") {
         if (h.level === "bad" || h.level === "warn") {

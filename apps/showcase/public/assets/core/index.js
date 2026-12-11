@@ -103,7 +103,7 @@ function peerHealthLevel(p) {
   if (p.connection === "failed" || p.ice === "failed" || p.dcState === "closed") {
     return "bad";
   }
-  if (p.connection === "disconnected" || p.ice === "disconnected" || p.ice === "checking" || p.dcState !== "open" || p.blackCam || p.dcBuffered > 256e3) {
+  if (p.connection === "disconnected" || p.ice === "disconnected" || p.ice === "checking" || p.dcState !== "open" || p.blackCam || p.dcBuffered > 256e3 || p.outboundCongested) {
     return "warn";
   }
   return "ok";
@@ -140,12 +140,15 @@ function buildDiagnostics(opts) {
       dcState: p.dcState,
       blackCam: p.blackCam,
       framesDelta: p.framesDelta,
+      outboundCongested: p.outboundCongested,
+      backpressureStep: p.backpressureStep,
       lastRttMs: p.lastRttMs,
       level: p.level
     })),
     notes: [
       "No pair tokens, full session codes, or secrets included.",
-      "Peer ids truncated."
+      "Peer ids truncated.",
+      "backpressureStep 0 = full quality; higher = reduced bitrate/scale."
     ]
   };
 }
@@ -174,6 +177,39 @@ async function probeInboundVideo(pc, prevFrames) {
     return { framesDelta, blackCam: stalled && framesDelta === 0 };
   } catch {
     return { framesDelta: null, blackCam: false };
+  }
+}
+async function probeOutboundCongestion(pc) {
+  try {
+    const stats = await pc.getStats();
+    let congested = false;
+    let qualityLimitation = null;
+    stats.forEach((r) => {
+      if (r.type === "outbound-rtp") {
+        const row = r;
+        const isVideo = row.kind === "video" || row.mediaType === "video";
+        if (!isVideo) return;
+        const q = row.qualityLimitationReason;
+        if (q === "bandwidth" || q === "cpu") {
+          congested = true;
+          qualityLimitation = q;
+        }
+      }
+      if (r.type === "remote-inbound-rtp") {
+        const row = r;
+        const isVideo = row.kind === "video" || row.mediaType === "video";
+        if (!isVideo) return;
+        if (typeof row.fractionLost === "number" && row.fractionLost > 0.05) {
+          congested = true;
+        }
+        if (typeof row.roundTripTime === "number" && row.roundTripTime > 0.4) {
+          congested = true;
+        }
+      }
+    });
+    return { congested, qualityLimitation };
+  } catch {
+    return { congested: false, qualityLimitation: null };
   }
 }
 
@@ -253,14 +289,14 @@ function inboundStutter(signals) {
   return signals.blackCam || signals.framesDelta !== null && signals.framesDelta === 0;
 }
 function localBackpressureTrigger(signals) {
-  return signals.dcBuffered > DC_BUFFER_WARN_BYTES || inboundStutter(signals);
+  return signals.dcBuffered > DC_BUFFER_WARN_BYTES || inboundStutter(signals) || Boolean(signals.outboundCongested);
 }
 function meshInboundStutter(peers) {
   return peers.some((p) => inboundStutter(p));
 }
 function shouldEaseBackpressure(peers) {
   return peers.every(
-    (p) => p.dcBuffered <= DC_BUFFER_EASE_BYTES && !p.blackCam && (p.framesDelta === null || p.framesDelta > 0)
+    (p) => p.dcBuffered <= DC_BUFFER_EASE_BYTES && !p.blackCam && !p.outboundCongested && (p.framesDelta === null || p.framesDelta > 0)
   );
 }
 function nextBackpressureStep(step, direction) {
@@ -291,6 +327,12 @@ async function applyEncoderBackpressure(sender, targets) {
 
 // src/peer-mesh.ts
 var DC_LABEL = "vcc";
+async function waitDcBufferedBelow(dc, below, timeoutMs) {
+  const start = Date.now();
+  while (dc.bufferedAmount > below && Date.now() - start < timeoutMs) {
+    await sleep(50);
+  }
+}
 var PeerMesh = class {
   opts;
   peers = /* @__PURE__ */ new Map();
@@ -374,6 +416,13 @@ var PeerMesh = class {
         const dc = await this.waitDc(entry, 1e4);
         if (dc.readyState !== "open") {
           errors.push(`${id}: dc ${dc.readyState}`);
+          continue;
+        }
+        if (dc.bufferedAmount > DC_BUFFER_WARN_BYTES) {
+          await waitDcBufferedBelow(dc, DC_BUFFER_WARN_BYTES, 2e3);
+        }
+        if (dc.bufferedAmount > DC_BUFFER_WARN_BYTES * 2) {
+          errors.push(`${id}: dc backpressure`);
           continue;
         }
         dc.send(body);
@@ -505,6 +554,9 @@ var PeerMesh = class {
         entry.pc,
         entry.prevFrames
       );
+      const { congested: outboundCongested } = await probeOutboundCongestion(
+        entry.pc
+      );
       const mutedBlack = [...entry.pc.getReceivers()].some(
         (r) => r.track?.kind === "video" && (r.track.muted || r.track.readyState !== "live")
       );
@@ -518,9 +570,15 @@ var PeerMesh = class {
         connection,
         dcState,
         blackCam,
-        dcBuffered
+        dcBuffered,
+        outboundCongested
       };
-      const bp = { dcBuffered, blackCam, framesDelta };
+      const bp = {
+        dcBuffered,
+        blackCam,
+        framesDelta,
+        outboundCongested
+      };
       signals.push(bp);
       out.push({
         peerId,
@@ -530,11 +588,18 @@ var PeerMesh = class {
         dcBuffered,
         framesDelta,
         blackCam,
+        outboundCongested,
+        backpressureStep: entry.backpressureStep,
         lastRttMs: entry.lastRttMs,
         level: peerHealthLevel(snap)
       });
     }
     await this.reconcileVideoBackpressure(signals);
+    let j = 0;
+    for (const entry of this.peers.values()) {
+      const row = out[j++];
+      if (row) row.backpressureStep = entry.backpressureStep;
+    }
     return out;
   }
   hasVideoSenders(entry) {
@@ -552,6 +617,7 @@ var PeerMesh = class {
       const sig = signals[i++];
       const local = localBackpressureTrigger(sig);
       const publishPressure = local || inboundStall && this.hasVideoSenders(entry);
+      const prevStep = entry.backpressureStep;
       if (publishPressure) {
         entry.backpressureStep = nextBackpressureStep(
           entry.backpressureStep,
@@ -563,9 +629,9 @@ var PeerMesh = class {
           "better"
         );
       }
+      const stepChanged = entry.backpressureStep !== prevStep;
+      if (!stepChanged && entry.backpressureStep === 0) continue;
       const targets = encoderTargetsForStep(entry.backpressureStep);
-      const applies = publishPressure || entry.backpressureStep > 0;
-      if (!applies) continue;
       for (const sender of entry.senders.values()) {
         await applyEncoderBackpressure(sender, targets);
       }
@@ -3173,17 +3239,24 @@ function parsePairUri(uri) {
   }
 }
 export {
+  BACKPRESSURE_MAX_STEP,
   Backoff,
   ConflictBoard,
+  DC_BUFFER_WARN_BYTES,
   VccClientError,
   allowsPersistentQr,
+  applyEncoderBackpressure,
   buildDiagnostics,
   canKick,
   createSession,
+  encoderTargetsForStep,
   evaluateLicence,
+  localBackpressureTrigger,
+  nextBackpressureStep,
   parseLicenceFile,
   parsePairUri,
   peerHealthLevel,
+  probeOutboundCongestion,
   resolveLicence,
   shouldHideQrAfterPair,
   summarizeHealth,

@@ -2,10 +2,12 @@ import { Backoff, sleep } from "./backoff.js";
 import {
   peerHealthLevel,
   probeInboundVideo,
+  probeOutboundCongestion,
   type PeerHealth,
 } from "./connection-health.js";
 import {
   applyEncoderBackpressure,
+  DC_BUFFER_WARN_BYTES,
   encoderTargetsForStep,
   localBackpressureTrigger,
   meshInboundStutter,
@@ -75,6 +77,18 @@ interface LocalPublication {
 }
 
 const DC_LABEL = "vcc";
+
+/** Poll until DataChannel bufferedAmount drops or timeout. */
+async function waitDcBufferedBelow(
+  dc: RTCDataChannel,
+  below: number,
+  timeoutMs: number,
+): Promise<void> {
+  const start = Date.now();
+  while (dc.bufferedAmount > below && Date.now() - start < timeoutMs) {
+    await sleep(50);
+  }
+}
 
 export class PeerMesh {
   private readonly opts: PeerMeshOpts;
@@ -176,6 +190,14 @@ export class PeerMesh {
         const dc = await this.waitDc(entry, 10_000);
         if (dc.readyState !== "open") {
           errors.push(`${id}: dc ${dc.readyState}`);
+          continue;
+        }
+        // A2: wait for DC backlog to drain before enqueue (score/state must not grow unbounded).
+        if (dc.bufferedAmount > DC_BUFFER_WARN_BYTES) {
+          await waitDcBufferedBelow(dc, DC_BUFFER_WARN_BYTES, 2_000);
+        }
+        if (dc.bufferedAmount > DC_BUFFER_WARN_BYTES * 2) {
+          errors.push(`${id}: dc backpressure`);
           continue;
         }
         dc.send(body);
@@ -339,6 +361,9 @@ export class PeerMesh {
         entry.pc,
         entry.prevFrames,
       );
+      const { congested: outboundCongested } = await probeOutboundCongestion(
+        entry.pc,
+      );
       const mutedBlack = [...entry.pc.getReceivers()].some(
         (r) => r.track?.kind === "video" && (r.track.muted || r.track.readyState !== "live"),
       );
@@ -353,8 +378,14 @@ export class PeerMesh {
         dcState,
         blackCam,
         dcBuffered,
+        outboundCongested,
       };
-      const bp: BackpressureSignals = { dcBuffered, blackCam, framesDelta };
+      const bp: BackpressureSignals = {
+        dcBuffered,
+        blackCam,
+        framesDelta,
+        outboundCongested,
+      };
       signals.push(bp);
       out.push({
         peerId,
@@ -364,12 +395,20 @@ export class PeerMesh {
         dcBuffered,
         framesDelta,
         blackCam,
+        outboundCongested,
+        backpressureStep: entry.backpressureStep,
         lastRttMs: entry.lastRttMs,
         level: peerHealthLevel(snap),
       });
     }
 
     await this.reconcileVideoBackpressure(signals);
+    // Reflect steps after reconcile (health consumers / soak).
+    let j = 0;
+    for (const entry of this.peers.values()) {
+      const row = out[j++];
+      if (row) row.backpressureStep = entry.backpressureStep;
+    }
     return out;
   }
 
@@ -394,6 +433,7 @@ export class PeerMesh {
       const publishPressure =
         local || (inboundStall && this.hasVideoSenders(entry));
 
+      const prevStep = entry.backpressureStep;
       if (publishPressure) {
         entry.backpressureStep = nextBackpressureStep(
           entry.backpressureStep,
@@ -406,10 +446,11 @@ export class PeerMesh {
         );
       }
 
-      const targets = encoderTargetsForStep(entry.backpressureStep);
-      const applies = publishPressure || entry.backpressureStep > 0;
-      if (!applies) continue;
+      // Apply when step changes (including ease back to 0 = restore full bitrate).
+      const stepChanged = entry.backpressureStep !== prevStep;
+      if (!stepChanged && entry.backpressureStep === 0) continue;
 
+      const targets = encoderTargetsForStep(entry.backpressureStep);
       for (const sender of entry.senders.values()) {
         await applyEncoderBackpressure(sender, targets);
       }
