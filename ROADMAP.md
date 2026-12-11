@@ -24,8 +24,8 @@ v0.1 core (S0–S12) remains DONE per [docs/README.md](docs/README.md).
 |----|------|--------|
 | **A2** | **Bitrate / stutter backpressure (soak)** | Core encoder steps + outbound congestion + DC/HLS trim wired; soak harness: `docs/a2-stutter-soak.md` + `view.html?soak=1` — run **5→30 min** live |
 | **A3** | **Embed docs package** | Semver npm release, changelog discipline, cold-dev &lt;4 h exit test; polish [embed-api.md](docs/embed-api.md) |
-| **A4** | **Showcase demos to “exit”** | 5‑minute scripted D1–D3 kiosk polish, gateway `/showcase/` hardening, M4 demó script |
-| **A6** | **Bridge RTSP scaffold → exit** | Browser `publishMedia` confirm on real session code; **Path A** native ingest; MQTT `sensor.updated` stub → minimal live |
+| **A4** | **Showcase demos to “exit”** | Rehearse [docs/a4-demo-script.md](docs/a4-demo-script.md) (M4, 5 min D1–D3); kiosk polish; gateway `/showcase/` hardening |
+| **A6** | **Bridge RTSP scaffold → exit** | [docs/a6-browser-exit.md](docs/a6-browser-exit.md) — real Observer code + View track; then **Path A** native ingest; MQTT `sensor.updated` stub → minimal live |
 | **A1** | **Release polish** | Signed Windows MSI, tray peer Kick, diagnosztika zip export |
 | **A5** | **Linux parity** | NUC PoC: A1 test PASS on Compose |
 | **A7–A8** | TURN option, v1.0 tag | Optional Coturn; acceptance + security CVE scan |
@@ -33,7 +33,7 @@ v0.1 core (S0–S12) remains DONE per [docs/README.md](docs/README.md).
 ## Suggested next priorities
 
 1. **Close A2** — run `d1/view.html?code=…&soak=1&minutes=30` (§0.1); commit backpressure+soak if PASS; update §7.
-2. **A6 browser exit** — mint real Observer code, confirm View track with Path B stack running.
-3. **A4 demó script** — rehearse 5‑minute M4 flow on showcase (hideg közönség criterion).
+2. **A6 browser exit** — follow [docs/a6-browser-exit.md](docs/a6-browser-exit.md) (mint code + Path B `publishMedia` on View).
+3. **A4 demó script** — rehearse [docs/a4-demo-script.md](docs/a4-demo-script.md) 3× hideg közönség előtt.
 4. **A3 release** — publish `@vcc/core` + versioned artifacts; run cold quickstart timer.
 5. **A1 packaging** — `pnpm autopilot:pack` smoke on clean Windows host; MSI/signed backlog.

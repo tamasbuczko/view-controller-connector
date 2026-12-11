@@ -2,7 +2,7 @@
 
 Lightweight sales / PoC demos: **D1 Control**, **D2 Media**, **D3 Mixed**. Kiosk-friendly dark UI, Hungarian + English labels, `createSession` + `@vcc/ui` mounts (same patterns as `apps/demo-php`).
 
-**5-minute live script:** [docs/autopilot-master-plan.md §4.1](../../docs/autopilot-master-plan.md) (standard booth flow — D1 → D2 → net unplug → reset).
+**5-minute live script:** [docs/a4-demo-script.md](../../docs/a4-demo-script.md) (timed D1→D3 · HU+EN). Background: [autopilot-master-plan.md §4.1](../../docs/autopilot-master-plan.md).
 
 ## Prepare assets
 

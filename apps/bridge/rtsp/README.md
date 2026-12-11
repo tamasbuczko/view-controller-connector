@@ -74,4 +74,8 @@ node --test apps/bridge/rtsp/src/config.test.mjs
 
 ## Exit criteria (A6)
 
-1 IP cam visible on a View next to phone cams for a 5-minute showcase segment. See [docs/autopilot-master-plan.md](../../../docs/autopilot-master-plan.md) § A6.
+1 IP cam visible on a View next to phone cams for a 5-minute showcase segment.
+
+- **Manual browser exit (real Observer code):** [docs/a6-browser-exit.md](../../../docs/a6-browser-exit.md) — checklist + PASS/FAIL.
+- **Automated gates:** `apps/autopilot/docker/e2e-pathb/verify-full.mjs` (Docker).
+- Background: [docs/autopilot-master-plan.md](../../../docs/autopilot-master-plan.md) § A6.
