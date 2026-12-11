@@ -4,7 +4,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { WebSocketServer, type WebSocket } from "ws";
 import { summarizeMsg } from "./log.js";
 import { RateLimiter } from "./rate-limit.js";
-import { Store, type ConnectionMode, type Peer, type Role } from "./store.js";
+import {
+  RESUME_GRACE_MS,
+  Store,
+  type ConnectionMode,
+  type Peer,
+  type Role,
+} from "./store.js";
 
 const PORT = Number(process.env.VCC_SIGNALING_PORT ?? 8787);
 const HOST = process.env.VCC_SIGNALING_HOST ?? "127.0.0.1";
@@ -19,11 +25,24 @@ const PUBLIC_WS =
     ? `${useTls ? "wss" : "ws"}://127.0.0.1:${PORT}`
     : `${useTls ? "wss" : "ws"}://${HOST}:${PORT}`);
 const VCC_ENV = process.env.VCC_ENV ?? "development";
+/** A2 Wi‑Fi gate: log soft-detach / resume / timeout with ISO timestamps. */
+const SIG_VERBOSE =
+  process.env.VCC_SIG_VERBOSE === "1" ||
+  process.env.VCC_SIG_VERBOSE === "true" ||
+  VCC_ENV !== "production";
 /** Comma-separated; empty = allow all (local demó only). */
 const ALLOWED_ORIGINS = (process.env.VCC_ALLOWED_ORIGINS ?? "")
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
+
+function sigEvent(event: string, detail: Record<string, string | number> = {}): void {
+  if (!SIG_VERBOSE) return;
+  const parts = Object.entries(detail).map(([k, v]) => `${k}=${v}`);
+  console.log(
+    `[sig] ${new Date().toISOString()} event=${event}${parts.length ? ` ${parts.join(" ")}` : ""}`,
+  );
+}
 
 const isLocalHost =
   HOST === "127.0.0.1" || HOST === "localhost" || HOST === "::1";
@@ -44,9 +63,15 @@ const store = new Store();
 /** Per-peer message rate (ICE bursts allowed via higher ceiling). */
 const rateLimit = new RateLimiter(120, 10_000);
 const MAX_FRAME = 256_000;
+/** Soft cap per session (Autopilot stability). 0 = unlimited. */
+const MAX_PEERS = Number(process.env.VCC_MAX_PEERS ?? 0);
+/** App-level WS heartbeat — detect half-open sockets after phone Wi‑Fi drop. */
+const WS_PING_MS = Number(process.env.VCC_WS_PING_MS ?? 5_000);
+const WS_PONG_TIMEOUT_MS = Number(process.env.VCC_WS_PONG_TIMEOUT_MS ?? 10_000);
 
-function send(ws: WebSocket, msg: Record<string, unknown>): void {
-  if (ws.readyState === ws.OPEN) ws.send(JSON.stringify(msg));
+function send(ws: WebSocket | null | undefined, msg: Record<string, unknown>): void {
+  if (!ws || ws.readyState !== ws.OPEN) return;
+  ws.send(JSON.stringify(msg));
 }
 
 function broadcastTopology(sessionId: string): void {
@@ -67,6 +92,135 @@ function broadcastPairingClosed(
       target,
       reason: "consumed",
     });
+  }
+}
+
+/** Grace timers for soft-detached peers awaiting session.resume. */
+const detachTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function clearDetachTimer(id: string): void {
+  const t = detachTimers.get(id);
+  if (t) clearTimeout(t);
+  detachTimers.delete(id);
+}
+
+function armDetachTimer(id: string, role: string): void {
+  clearDetachTimer(id);
+  detachTimers.set(
+    id,
+    setTimeout(() => {
+      sigEvent("resume-timeout", { peer: id.slice(0, 8), role });
+      hardRemovePeer(id, "resume-timeout");
+    }, RESUME_GRACE_MS),
+  );
+}
+
+/**
+ * Soft-detach a live session peer (WS close or heartbeat miss).
+ * Broadcasts topology without the peer so Observer updates immediately;
+ * peer identity remains for session.resume during grace.
+ */
+function softDetachConnectedPeer(
+  peer: Peer,
+  reason: "disconnect" | "heartbeat-timeout",
+): void {
+  if (!peer.sessionId || peer.detachedAt != null) return;
+  const id = peer.id;
+  const role = peer.role ?? "?";
+  const sid = peer.sessionId;
+  const sock = peer.ws;
+  store.softDetach(id);
+  sigEvent("ws.disconnect", {
+    peer: id.slice(0, 8),
+    role,
+    action: "soft-detach",
+    graceMs: RESUME_GRACE_MS,
+    reason,
+  });
+  armDetachTimer(id, role);
+  if (role === "observer") {
+    pauseDetachTimersForSession(sid, id, "observer-soft-detach");
+  }
+  broadcastTopology(sid);
+  if (reason === "heartbeat-timeout" && sock) {
+    try {
+      sock.close(4002, "heartbeat-timeout");
+    } catch {
+      /* ignore */
+    }
+  }
+}
+
+/**
+ * Observer page refresh soft-detaches briefly. Controllers already mid-grace
+ * must not be hard-removed in that window (topology flash then empty).
+ * Pause their timers while Observer is detached; re-arm on Observer resume.
+ */
+function pauseDetachTimersForSession(
+  sessionId: string,
+  exceptPeerId: string,
+  reason: string,
+): void {
+  for (const p of store.peersInSession(sessionId)) {
+    if (p.id === exceptPeerId) continue;
+    if (p.detachedAt == null) continue;
+    if (!detachTimers.has(p.id)) continue;
+    clearDetachTimer(p.id);
+    sigEvent("resume-grace-pause", {
+      peer: p.id.slice(0, 8),
+      role: p.role ?? "?",
+      reason,
+    });
+  }
+}
+
+/** Fresh grace for every soft-detached peer still in the session. */
+function bumpSessionResumeGrace(sessionId: string, reason: string): void {
+  for (const p of store.peersInSession(sessionId)) {
+    if (p.detachedAt == null) continue;
+    p.detachedAt = Date.now();
+    armDetachTimer(p.id, p.role ?? "?");
+    sigEvent("resume-grace-extend", {
+      peer: p.id.slice(0, 8),
+      role: p.role ?? "?",
+      reason,
+      graceMs: RESUME_GRACE_MS,
+    });
+  }
+}
+
+function hardRemovePeer(peerId: string, reason = "disconnect"): void {
+  clearDetachTimer(peerId);
+  const peer = store.peers.get(peerId);
+  if (!peer) return;
+  const sid = peer.sessionId;
+  const role = peer.role ?? "?";
+  sigEvent("peer.hard-remove", {
+    peer: peerId.slice(0, 8),
+    role,
+    reason,
+  });
+  store.removePeer(peerId);
+  rateLimit.clear(peerId);
+  if (sid) {
+    for (const p of store.peersInSession(sid)) {
+      send(p.ws, { type: "peer.left", peerId, reason });
+    }
+    broadcastTopology(sid);
+    // Observer never resumed — resume pruning of remaining soft-detached peers.
+    if (role === "observer") {
+      for (const p of store.peersInSession(sid)) {
+        if (p.detachedAt == null) continue;
+        if (detachTimers.has(p.id)) continue;
+        armDetachTimer(p.id, p.role ?? "?");
+        sigEvent("resume-grace-extend", {
+          peer: p.id.slice(0, 8),
+          role: p.role ?? "?",
+          reason: "observer-hard-remove",
+          graceMs: RESUME_GRACE_MS,
+        });
+      }
+    }
   }
 }
 
@@ -94,12 +248,129 @@ function originOk(origin: string | undefined): boolean {
   return ALLOWED_ORIGINS.includes(origin);
 }
 
+function isLoopbackAddr(addr: string | undefined): boolean {
+  if (!addr) return false;
+  return (
+    addr === "127.0.0.1" ||
+    addr === "::1" ||
+    addr === ":ffff:127.0.0.1" ||
+    addr.endsWith("127.0.0.1")
+  );
+}
+
+function readJsonBody(
+  req: import("node:http").IncomingMessage,
+): Promise<Record<string, unknown>> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let n = 0;
+    req.on("data", (c: Buffer) => {
+      n += c.length;
+      if (n > 64_000) {
+        reject(new Error("body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      try {
+        const raw = Buffer.concat(chunks).toString("utf8") || "{}";
+        resolve(JSON.parse(raw) as Record<string, unknown>);
+      } catch (e) {
+        reject(e);
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function json(
+  res: import("node:http").ServerResponse,
+  status: number,
+  body: unknown,
+): void {
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+  });
+  res.end(JSON.stringify(body));
+}
+
+/** Localhost-only admin + health. Never expose on 0.0.0.0 without Autopilot proxy gate. */
 const requestHandler = (
-  _req: import("node:http").IncomingMessage,
+  req: import("node:http").IncomingMessage,
   res: import("node:http").ServerResponse,
 ): void => {
-  res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
-  res.end("VCC signaling OK\n");
+  const url = req.url ?? "/";
+  const path = url.split("?")[0] ?? "/";
+
+  if (path === "/" || path === "/health") {
+    res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+    res.end("VCC signaling OK\n");
+    return;
+  }
+
+  // Autopilot / ops admin — loopback only (security)
+  if (path.startsWith("/vcc/admin/")) {
+    if (!isLoopbackAddr(req.socket.remoteAddress)) {
+      json(res, 403, { error: "admin only on loopback" });
+      return;
+    }
+
+    if (path === "/vcc/admin/peers" && req.method === "GET") {
+      const sessions = [];
+      for (const room of store.sessions.values()) {
+        if (!room.active) continue;
+        sessions.push({
+          id: room.id,
+          code: room.code,
+          mode: room.mode,
+          peers: store.peersInSession(room.id).map((p) => ({
+            id: p.id,
+            role: p.role,
+            label: p.label ?? null,
+          })),
+        });
+      }
+      json(res, 200, { sessions, maxPeers: MAX_PEERS || null });
+      return;
+    }
+
+    if (path === "/vcc/admin/kick" && req.method === "POST") {
+      void readJsonBody(req)
+        .then((body) => {
+          const peerId = String(body.peerId ?? "");
+          const target = store.peers.get(peerId);
+          if (!target || !target.sessionId) {
+            json(res, 404, { error: "peer not found" });
+            return;
+          }
+          const tid = target.id;
+          const sock = target.ws;
+          send(sock, {
+            type: "peer.left",
+            peerId: tid,
+            reason: "kicked-admin",
+          });
+          hardRemovePeer(tid, "kicked-admin");
+          try {
+            sock?.close(4000, "kicked-admin");
+          } catch {
+            /* ignore */
+          }
+          json(res, 200, { ok: true, peerId });
+        })
+        .catch(() => json(res, 400, { error: "bad json" }));
+      return;
+    }
+
+    json(res, 404, { error: "unknown admin route" });
+    return;
+  }
+
+  res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+  res.end("not found\n");
 };
 
 const httpServer = useTls
@@ -124,8 +395,13 @@ wss.on("connection", (ws, req) => {
   const peer = store.addPeer(ws);
   send(ws, { type: "welcome", peerId: peer.id, protocol: 1 });
 
+  // Protocol-level pong (browsers auto-reply to ws.ping).
+  ws.on("pong", () => {
+    peer.lastPongAt = Date.now();
+  });
+
   ws.on("message", (raw) => {
-    const bytes = typeof raw === "string" ? raw.length : Buffer.byteLength(raw as Buffer);
+    const bytes = Buffer.byteLength(raw as Buffer | string);
     if (bytes > MAX_FRAME) {
       ws.close(1009, "frame too large");
       return;
@@ -141,8 +417,20 @@ wss.on("connection", (ws, req) => {
     } catch {
       return;
     }
-    if (VCC_ENV !== "production") {
-      console.log(`[sig] ${peer.id.slice(0, 8)} ${summarizeMsg(msg)}`);
+    // App-level heartbeat reply — keep half-open detection quiet in logs.
+    if (msg.type === "pong") {
+      peer.lastPongAt = Date.now();
+      return;
+    }
+    if (msg.type === "ping") {
+      peer.lastPongAt = Date.now();
+      send(ws, { type: "pong", t: msg.t });
+      return;
+    }
+    if (SIG_VERBOSE) {
+      console.log(
+        `[sig] ${new Date().toISOString()} peer=${peer.id.slice(0, 8)} ${summarizeMsg(msg)}`,
+      );
     } else if (msg.type === "session.join" || msg.type === "pairing.mint") {
       console.log(`[sig] ${peer.id.slice(0, 8)} ${summarizeMsg(msg)}`);
     }
@@ -150,17 +438,44 @@ wss.on("connection", (ws, req) => {
   });
 
   ws.on("close", () => {
-    rateLimit.clear(peer.id);
-    const sid = peer.sessionId;
-    store.removePeer(peer.id);
-    if (sid) {
-      for (const p of store.peersInSession(sid)) {
-        send(p.ws, { type: "peer.left", peerId: peer.id });
-      }
-      broadcastTopology(sid);
+    // Kick / leave / resume may have already removed or rebound this peer.
+    if (!store.peers.has(peer.id) || store.peers.get(peer.id) !== peer) {
+      rateLimit.clear(peer.id);
+      return;
     }
+    rateLimit.clear(peer.id);
+    // Already soft-detached (or force-detached for resume race) — keep grace.
+    if (peer.sessionId && peer.detachedAt != null) {
+      return;
+    }
+    // Soft-detach when in a session so client can session.resume (A2).
+    if (peer.sessionId && peer.detachedAt == null) {
+      softDetachConnectedPeer(peer, "disconnect");
+      return;
+    }
+    hardRemovePeer(peer.id);
   });
 });
+
+/** Detect half-open TCP after phone Wi‑Fi drop (no WS close until timeout). */
+setInterval(() => {
+  if (!(WS_PING_MS > 0 && WS_PONG_TIMEOUT_MS > 0)) return;
+  const now = Date.now();
+  for (const p of store.peers.values()) {
+    if (p.detachedAt != null || !p.ws) continue;
+    if (p.ws.readyState !== p.ws.OPEN) continue;
+    if (now - p.lastPongAt > WS_PONG_TIMEOUT_MS) {
+      softDetachConnectedPeer(p, "heartbeat-timeout");
+      continue;
+    }
+    try {
+      send(p.ws, { type: "ping", t: now });
+      p.ws.ping();
+    } catch {
+      softDetachConnectedPeer(p, "heartbeat-timeout");
+    }
+  }
+}, Math.max(1_000, WS_PING_MS));
 
 async function handle(
   peer: Peer,
@@ -174,6 +489,66 @@ async function handle(
     case "hello":
       return;
 
+    case "session.resume": {
+      const orphanId = String(msg.peerId ?? "");
+      const resumeToken = String(msg.resumeToken ?? "");
+      const result = store.resumePeer(peer, orphanId, resumeToken);
+      if (!result.ok) {
+        sigEvent("ws.reconnect", {
+          peer: orphanId.slice(0, 8) || "?",
+          action: "session.resume",
+          ok: 0,
+          code: result.code,
+        });
+        return fail(
+          ws,
+          reqId,
+          result.code,
+          result.code === "TOKEN_INVALID"
+            ? "invalid resume token"
+            : "resume expired or unknown peer",
+        );
+      }
+      if (result.forcedDetach) {
+        sigEvent("ws.disconnect", {
+          peer: result.peer.id.slice(0, 8),
+          role: result.peer.role ?? "?",
+          action: "soft-detach-forced",
+          reason: "resume-before-close",
+        });
+      }
+      clearDetachTimer(result.peer.id);
+      rateLimit.clear(orphanId);
+      sigEvent("ws.reconnect", {
+        peer: result.peer.id.slice(0, 8),
+        role: result.peer.role ?? "?",
+        action: "session.resume",
+        ok: 1,
+      });
+      reply(ws, reqId, {
+        type: "session.resumed",
+        peerId: result.peer.id,
+        sessionId: result.peer.sessionId,
+        role: result.peer.role,
+        mode: result.peer.sessionId
+          ? store.sessions.get(result.peer.sessionId)?.mode
+          : undefined,
+        resumeToken: result.peer.resumeToken,
+        topology: result.peer.sessionId
+          ? store.topology(result.peer.sessionId)
+          : null,
+      });
+      // Re-announce identity after reconnect (same peerId).
+      send(ws, { type: "welcome", peerId: result.peer.id, protocol: 1 });
+      if (result.peer.sessionId) {
+        if (result.peer.role === "observer") {
+          bumpSessionResumeGrace(result.peer.sessionId, "observer-resume");
+        }
+        broadcastTopology(result.peer.sessionId);
+      }
+      return;
+    }
+
     case "session.create": {
       const mode = String(msg.mode ?? "1-1") as ConnectionMode;
       const room = store.createSession(mode, peer);
@@ -182,6 +557,8 @@ async function handle(
         sessionId: room.id,
         sessionCode: room.code,
         mode: room.mode,
+        resumeToken: peer.resumeToken,
+        peerId: peer.id,
       });
       broadcastTopology(room.id);
       return;
@@ -234,11 +611,46 @@ async function handle(
 
     case "session.deactivate": {
       const room = store.sessions.get(String(msg.sessionId));
-      if (!room || peer.role !== "observer") {
+      if (!room || peer.role !== "observer" || peer.sessionId !== room.id) {
         return fail(ws, reqId, "POLICY_DENIED", "only observer can deactivate");
       }
+      // Wipe room: kick every other peer, clear links/groups/tokens, drop code.
+      const others = store
+        .peersInSession(room.id)
+        .filter((p) => p.id !== peer.id);
+      for (const p of others) {
+        const sock = p.ws;
+        send(sock, {
+          type: "peer.left",
+          peerId: p.id,
+          reason: "session-reset",
+        });
+        hardRemovePeer(p.id, "session-reset");
+        try {
+          sock?.close(4000, "session-reset");
+        } catch {
+          /* ignore */
+        }
+      }
+      room.links = [];
+      room.groups.clear();
+      room.pairTokens.clear();
       room.active = false;
-      reply(ws, reqId, { type: "session.deactivated" });
+      store.codeIndex.delete(room.code);
+      peer.sessionId = null;
+      peer.role = "observer";
+      peer.detachedAt = null;
+      clearDetachTimer(peer.id);
+      reply(ws, reqId, {
+        type: "session.deactivated",
+        topology: {
+          sessionId: "",
+          mode: room.mode,
+          peers: [],
+          groups: [],
+          links: [],
+        },
+      });
       return;
     }
 
@@ -284,8 +696,42 @@ async function handle(
         return fail(ws, reqId, "CONFIG_INVALID", "invalid role");
       }
 
+      if (MAX_PEERS > 0) {
+        const n = store.peersInSession(room.id).filter((p) => p.id !== peer.id)
+          .length;
+        if (n >= MAX_PEERS) {
+          return fail(
+            ws,
+            reqId,
+            "POLICY_DENIED",
+            `session peer limit (${MAX_PEERS}) — refuse join for stability`,
+          );
+        }
+      }
+
       peer.role = role;
       peer.sessionId = room.id;
+
+      // Reload/join while a soft-detached same-role peer is still in grace:
+      // drop the ghost so Observer topology shows the live peer immediately
+      // (instead of waiting for resume-timeout hard-remove).
+      for (const stale of store.peersInSession(room.id)) {
+        if (
+          stale.id === peer.id ||
+          stale.role !== role ||
+          stale.detachedAt == null
+        ) {
+          continue;
+        }
+        clearDetachTimer(stale.id);
+        store.removePeer(stale.id);
+        rateLimit.clear(stale.id);
+        sigEvent("peer.hard-remove", {
+          peer: stale.id.slice(0, 8),
+          role: role,
+          reason: "replaced-by-join",
+        });
+      }
 
       if (role === "controller" && target) {
         peer.openMesh = false;
@@ -318,6 +764,8 @@ async function handle(
         sessionId: room.id,
         role,
         mode: room.mode,
+        resumeToken: peer.resumeToken,
+        peerId: peer.id,
         topology: store.topology(room.id),
       });
       broadcastTopology(room.id);
@@ -425,11 +873,15 @@ async function handle(
 
     case "peer.leave": {
       const sid = peer.sessionId;
+      const leavingId = peer.id;
       peer.sessionId = null;
+      peer.detachedAt = null;
+      clearDetachTimer(leavingId);
       reply(ws, reqId, { type: "peer.left.self" });
+      store.removePeer(leavingId);
       if (sid) {
         for (const p of store.peersInSession(sid)) {
-          send(p.ws, { type: "peer.left", peerId: peer.id });
+          send(p.ws, { type: "peer.left", peerId: leavingId });
         }
         broadcastTopology(sid);
       }
@@ -444,13 +896,20 @@ async function handle(
       if (!target || target.sessionId !== peer.sessionId) {
         return fail(ws, reqId, "SESSION_NOT_FOUND", "peer not in session");
       }
-      send(target.ws, {
+      const tid = target.id;
+      const sock = target.ws;
+      send(sock, {
         type: "peer.left",
-        peerId: target.id,
+        peerId: tid,
         reason: msg.reason ?? "kicked",
       });
-      target.ws.close(4000, "kicked");
-      reply(ws, reqId, { type: "peer.kicked", peerId: target.id });
+      hardRemovePeer(tid, String(msg.reason ?? "kicked"));
+      try {
+        sock?.close(4000, "kicked");
+      } catch {
+        /* ignore */
+      }
+      reply(ws, reqId, { type: "peer.kicked", peerId: tid });
       return;
     }
 
@@ -531,6 +990,11 @@ httpServer.listen(PORT, HOST, () => {
   const scheme = useTls ? "wss" : "ws";
   console.log(`VCC signaling listening on ${scheme}://${HOST}:${PORT}`);
   console.log(`Public pair URL base: ${PUBLIC_WS}`);
+  if (SIG_VERBOSE) {
+    console.log(
+      `[sig] ${new Date().toISOString()} event=verbose-on env=${VCC_ENV} a2-disconnect-reconnect=1 ws-pingMs=${WS_PING_MS} ws-pongTimeoutMs=${WS_PONG_TIMEOUT_MS}`,
+    );
+  }
   if (ALLOWED_ORIGINS.length === 0) {
     console.warn(
       "[security] VCC_ALLOWED_ORIGINS empty — all origins allowed (local demó only)",

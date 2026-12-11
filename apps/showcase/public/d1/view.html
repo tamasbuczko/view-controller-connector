@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>D1 Control · TV View</title>
+  <link rel="stylesheet" href="../showcase.css" />
+  <link rel="stylesheet" href="../assets/ui/theme.css" />
+</head>
+<body>
+  <header class="showcase-top">
+    <div>
+      <span class="showcase-tag">D1 · View</span>
+      <h1>Nagy kijelző <span class="en">Big screen — join with session code</span></h1>
+    </div>
+    <div class="showcase-reset">
+      <button type="button" class="secondary" data-client-reset>Demo reset</button>
+    </div>
+  </header>
+  <div id="app"></div>
+  <script type="importmap">{"imports":{"@vcc/core":"../assets/core/index.js"}}</script>
+  <script type="module">
+    import { createSession } from "../assets/core/index.js";
+    import { mountView } from "../assets/ui/index.js";
+    import { buildVccConfig } from "../js/config.mjs";
+    import { resetClientSession } from "../js/demo-reset.mjs";
+
+    const params = new URLSearchParams(location.search);
+    const autoCode = params.get("code")?.trim().toUpperCase() || "";
+    const config = buildVccConfig(params);
+
+    const content = document.createElement("div");
+    content.className = "d1-screen";
+    content.innerHTML = `
+      <div class="vcc-live">LIVE DISPLAY</div>
+      <div class="d1-hero" id="hero">VCC</div>
+      <div class="d1-score" id="score">0 — 0</div>
+      <div class="d1-cue" id="cue">Várakozás vezérlésre · Waiting for controllers</div>`;
+
+    const session = createSession(config);
+    mountView(document.getElementById("app"), session, {
+      title: "D1 TV View",
+      contentEl: content,
+      autoJoinCode: autoCode || undefined,
+      kiosk: Boolean(autoCode),
+    });
+
+    session.on("message", (m) => {
+      if (m.name === "score.updated" && m.payload) {
+        const p = m.payload;
+        document.getElementById("score").textContent = `${p.aka ?? 0} — ${p.ao ?? 0}`;
+      }
+      if (m.name === "demo.cue" && m.payload?.text) {
+        document.getElementById("cue").textContent = String(m.payload.text);
+        if (m.payload.hero) {
+          document.getElementById("hero").textContent = String(m.payload.hero);
+        }
+      }
+    });
+
+    document.querySelector("[data-client-reset]")?.addEventListener("click", () => {
+      void resetClientSession(session).then(() => location.reload());
+    });
+  </script>
+</body>
+</html>

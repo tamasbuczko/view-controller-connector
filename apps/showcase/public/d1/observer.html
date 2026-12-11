@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>D1 Control · Observer</title>
+  <link rel="stylesheet" href="../showcase.css" />
+  <link rel="stylesheet" href="../assets/ui/theme.css" />
+</head>
+<body>
+  <header class="showcase-top">
+    <div>
+      <span class="showcase-tag">D1</span>
+      <h1>Control · Vezérlés <span class="en">Desk — create session</span></h1>
+    </div>
+    <a href="../index.html" style="color:var(--showcase-muted)">← Hub</a>
+  </header>
+  <div class="showcase-layout">
+    <aside class="showcase-rail">
+      <h2>Forgatókönyv / Script</h2>
+      <ol>
+        <li>Aktiválás → session kód a TV View-n.<div class="en-line">Activate → use code on TV View.</div></li>
+        <li>2 telefon: <a href="controller.html">Controller</a> — gombok a kijelzőn.<div class="en-line">Two phones open Controller — buttons drive the screen.</div></li>
+        <li>TV: <a href="view.html">View</a> (kiosk / ?code=).<div class="en-line">TV opens View with session code.</div></li>
+      </ol>
+      <div class="showcase-code-box" data-showcase-code">—</div>
+      <p style="opacity:.65;font-size:.88rem;margin:.35rem 0 0">QR: Observer panel → „QR (Controller)” a telefonnak; „QR (első View)” View párosításhoz.</p>
+      <div class="showcase-qr-placeholder" id="qr-hint">Controller join QR / pairing QR appears in the VCC Observer panel →</div>
+      <div class="showcase-reset">
+        <button type="button" data-demo-reset>Reset</button>
+      </div>
+      <nav class="showcase-links">
+        <a href="view.html">TV View</a>
+        <a href="controller.html">Controller ×2</a>
+      </nav>
+    </aside>
+    <main class="showcase-main"><div id="app"></div></main>
+  </div>
+  <script type="importmap">{"imports":{"@vcc/core":"../assets/core/index.js?v=ctrlresume1"}}</script>
+  <script type="module">
+    import { createSession } from "../assets/core/index.js?v=ctrlresume1";
+    import { mountObserver } from "../assets/ui/index.js?v=ctrlresume1";
+    import { buildVccConfig } from "../js/config.mjs?v=ctrlresume1";
+    import { wireObserverShell } from "../js/observer-shell.mjs?v=ctrlresume1";
+
+    const params = new URLSearchParams(location.search);
+    const config = buildVccConfig(params);
+    config.defaultMode = "1-n";
+    const session = createSession(config);
+    const unmount = mountObserver(document.getElementById("app"), session, {
+      title: "D1 Control · Observer",
+    });
+    wireObserverShell(session, { mode: "1-n" });
+
+    const modeSelect = document.querySelector("[data-mode]");
+    if (modeSelect) modeSelect.value = "1-n";
+
+    // No destroy() on pagehide (kills auto-reconnect on mobile Wi‑Fi flaps).
+    window.addEventListener("beforeunload", () => {
+      unmount();
+    });
+  </script>
+</body>
+</html>

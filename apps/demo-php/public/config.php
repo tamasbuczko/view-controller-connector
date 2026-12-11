@@ -3,6 +3,11 @@ declare(strict_types=1);
 
 /** Demo VccConfig — no secrets. Signaling follows the page host when possible. */
 $envSig = getenv('VCC_SIGNALING_URL');
+$lanIp = getenv('VCC_LAN_IP');
+if (!is_string($lanIp) || $lanIp === '') {
+    $lanIp = '192.168.137.1';
+}
+
 if (is_string($envSig) && $envSig !== '') {
     $signalingUrl = $envSig;
 } else {
@@ -27,6 +32,28 @@ if (is_string($envSig) && $envSig !== '') {
     }
 }
 
+// Prefer page host for LAN STUN when phone opens https://192.168.137.1:8443
+$pageHost = $_SERVER['HTTP_X_FORWARDED_HOST'] ?? $_SERVER['HTTP_HOST'] ?? $lanIp;
+$pageHost = trim(explode(',', (string) $pageHost, 2)[0]);
+$stunHost = explode(':', $pageHost, 2)[0];
+if ($stunHost === '' || $stunHost === 'localhost' || $stunHost === '127.0.0.1') {
+    $stunHost = $lanIp;
+}
+$stunPort = getenv('VCC_STUN_PORT') ?: '3478';
+
+// iceHostFilter: "192.168.137." from LAN IP — drops Wi-Fi + mDNS candidates
+$parts = explode('.', $stunHost);
+$iceHostFilter = count($parts) === 4
+    ? ($parts[0] . '.' . $parts[1] . '.' . $parts[2] . '.')
+    : '';
+
+$iceServers = [
+    ['urls' => 'stun:' . $stunHost . ':' . $stunPort],
+];
+if (getenv('VCC_ICE_STUN') === '1') {
+    $iceServers[] = ['urls' => 'stun:stun.l.google.com:19302'];
+}
+
 return [
     'signaling' => [
         'adapter' => 'websocket',
@@ -34,9 +61,8 @@ return [
     ],
     'media' => [
         'transport' => 'p2p',
-        'iceServers' => [
-            ['urls' => 'stun:stun.l.google.com:19302'],
-        ],
+        'iceServers' => $iceServers,
+        'iceHostFilter' => $iceHostFilter,
     ],
     'allowedModes' => ['1-1', '1-n', 'n-1', 'n-n'],
     'defaultMode' => 'n-n',
@@ -48,6 +74,7 @@ return [
     'catalog' => [
         ['name' => 'score.updated', 'type' => 'state', 'delivery' => 'reliable'],
         ['name' => 'match.competitors', 'type' => 'state', 'delivery' => 'reliable'],
+        ['name' => 'match.clock', 'type' => 'state', 'delivery' => 'reliable'],
         ['name' => 'bout.state', 'type' => 'state', 'delivery' => 'reliable'],
         ['name' => 'camera.live', 'type' => 'event', 'delivery' => 'reliable'],
     ],
@@ -57,6 +84,7 @@ return [
         'camera.live' => 'last-write-wins',
         'score.updated' => 'last-write-wins',
         'match.competitors' => 'last-write-wins',
+        'match.clock' => 'last-write-wins',
         'bout.state' => 'last-write-wins',
     ],
 ];

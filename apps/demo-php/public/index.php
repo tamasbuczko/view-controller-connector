@@ -6,9 +6,7 @@ declare(strict_types=1);
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>VCC — View · Controller · Connect</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;600&family=Syne:wght@700&display=swap" rel="stylesheet" />
+  <?php require __DIR__ . '/partials/fonts.php'; ?>
   <link rel="stylesheet" href="/assets/ui/theme.css" />
   <style>
     body { margin: 0; }

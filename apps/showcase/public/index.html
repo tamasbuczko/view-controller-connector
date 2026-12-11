@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VCC Autopilot Showcase</title>
+  <link rel="stylesheet" href="showcase.css" />
+  <link rel="stylesheet" href="assets/ui/theme.css" />
+</head>
+<body>
+  <div class="showcase-hub">
+    <p class="showcase-tag">VCC Autopilot · A4 Showcase</p>
+    <h1>Élő demó pálya · Live demo track</h1>
+    <p>
+      Három 5 perces forgatókönyv egy runtime-on — kiosk UI, magyar + angol címkék.
+      Three booth-friendly scenarios on one runtime — HU + EN labels.
+    </p>
+    <div class="showcase-cards">
+      <a class="showcase-card" href="d1/observer.html">
+        <strong>D1 Control</strong>
+        <span>TV View + 2 telefon vezérlő · TV + 2 phone controllers</span>
+      </a>
+      <a class="showcase-card" href="d2/observer.html">
+        <strong>D2 Media</strong>
+        <span>Laptop View + 2–4 kamera slot · multi phone cam</span>
+      </a>
+      <a class="showcase-card" href="d3/observer.html">
+        <strong>D3 Mixed</strong>
+        <span>Scoreboard + óra + cam + vezérlés · clock + cam + cues</span>
+      </a>
+    </div>
+    <p style="margin-top:2rem;font-size:0.92rem;opacity:.7">
+      Signaling: <code>?wss=wss://LAN:8443</code> on each page, or same-origin WSS via Autopilot gateway.
+      See README in repo: <code>apps/showcase/README.md</code>.
+    </p>
+  </div>
+</body>
+</html>

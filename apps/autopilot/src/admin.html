@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VCC Autopilot</title>
+  <style>
+    :root {
+      --bg: #12140f;
+      --fg: #e8e6df;
+      --muted: #9a978c;
+      --ok: #3d8b5f;
+      --warn: #c4a35a;
+      --bad: #c43c22;
+      --line: #2a2c24;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.45;
+      padding: 1.5rem;
+      max-width: 44rem;
+    }
+    h1 { font-size: 1.35rem; font-weight: 650; margin: 0 0 .35rem; }
+    .sub { color: var(--muted); font-size: .9rem; margin-bottom: 1.25rem; }
+    .card {
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      padding: 1rem;
+      margin-bottom: .85rem;
+    }
+    .row { display: flex; justify-content: space-between; gap: 1rem; margin: .35rem 0; font-size: .9rem; align-items: center; }
+    .label { color: var(--muted); }
+    .mono { font-family: ui-monospace, Consolas, monospace; font-size: .85rem; word-break: break-all; }
+    .pill {
+      display: inline-block;
+      padding: .15rem .5rem;
+      border-radius: 2px;
+      font-size: .75rem;
+      font-weight: 600;
+      letter-spacing: .04em;
+      text-transform: uppercase;
+    }
+    .pill.ok { background: var(--ok); color: #fff; }
+    .pill.warn { background: var(--warn); color: #111; }
+    .pill.bad { background: var(--bad); color: #fff; }
+    a { color: var(--warn); }
+    ul { margin: .4rem 0 0; padding-left: 1.1rem; color: var(--muted); font-size: .85rem; }
+    table { width: 100%; border-collapse: collapse; font-size: .85rem; margin-top: .5rem; }
+    th, td { text-align: left; padding: .35rem .25rem; border-bottom: 1px solid var(--line); }
+    th { color: var(--muted); font-weight: 600; }
+    button.kick {
+      background: var(--bad);
+      color: #fff;
+      border: 0;
+      padding: .25rem .55rem;
+      font: inherit;
+      font-size: .75rem;
+      cursor: pointer;
+      border-radius: 2px;
+    }
+    button.kick:disabled { opacity: .45; cursor: default; }
+    .msg { font-size: .8rem; color: var(--muted); margin-top: .5rem; min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <h1>VCC Autopilot</h1>
+  <p class="sub">Helyszíni runtime — stabilitás + biztonság előbb.</p>
+
+  <div class="card">
+    <div class="row"><span class="label">Állapot</span><span id="health" class="pill warn">…</span></div>
+    <div class="row"><span class="label">LAN IP</span><span id="lan" class="mono">—</span></div>
+    <div class="row"><span class="label">HTTPS</span><span id="https" class="mono">—</span></div>
+    <div class="row"><span class="label">WSS</span><span id="wss" class="mono">—</span></div>
+    <div class="row"><span class="label">STUN</span><span id="stun" class="mono">—</span></div>
+    <div class="row"><span class="label">Signaling RTT</span><span id="rtt" class="mono">—</span></div>
+    <div class="row"><span class="label">Session lista</span><span id="slist" class="mono">off</span></div>
+    <div class="row"><span class="label">maxPeers</span><span id="maxp" class="mono">—</span></div>
+    <div class="row"><span class="label">Uptime</span><span id="up" class="mono">—</span></div>
+  </div>
+
+  <div class="card">
+    <strong>Aktív peerek</strong>
+    <p class="sub" style="margin:.35rem 0">Illetéktelennek tűnő peer → Kick (azonnal bontja a kapcsolatot).</p>
+    <div id="peers-wrap"><p class="mono" style="color:var(--muted)">Nincs aktív session.</p></div>
+    <p class="msg" id="kick-msg"></p>
+  </div>
+
+  <div class="card">
+    <strong>Telefon / TV</strong>
+    <p class="mono" id="phone-url">—</p>
+    <ul>
+      <li>Windows hotspot: eszközök a laptop AP-jén</li>
+      <li>Cert figyelmeztetés → elfogad (self-signed)</li>
+      <li>Join csak kóddal / QR-rel</li>
+      <li>A2: Wi‑Fi toggle → session.resume (≤20 s grace) + ICE auto-heal</li>
+      <li>Kliens: <span class="mono">session.exportDiagnostics()</span> — tokenmentes JSON</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <strong>Demó host</strong>
+    <p class="sub" style="margin:.4rem 0" id="php-status">…</p>
+    <p><a id="demo-link" href="/observer.php">Observer / demó</a></p>
+  </div>
+
+  <script>
+    async function kick(peerId) {
+      const msg = document.getElementById("kick-msg");
+      msg.textContent = "Kick…";
+      try {
+        const r = await fetch("/_autopilot/kick", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ peerId }),
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || r.statusText);
+        msg.textContent = "Kicked " + peerId;
+        await refresh();
+      } catch (e) {
+        msg.textContent = "Kick hiba: " + (e.message || e);
+      }
+    }
+
+    function renderPeers(sessions) {
+      const wrap = document.getElementById("peers-wrap");
+      if (!sessions || !sessions.length) {
+        wrap.innerHTML = '<p class="mono" style="color:var(--muted)">Nincs aktív session.</p>';
+        return;
+      }
+      let html = "";
+      for (const s of sessions) {
+        html += `<p class="mono" style="margin:.5rem 0 .2rem">Session <strong>${s.code || s.id}</strong> · ${s.mode || ""}</p>`;
+        html += "<table><thead><tr><th>Peer</th><th>Role</th><th></th></tr></thead><tbody>";
+        for (const p of s.peers || []) {
+          const canKick = p.role !== "observer";
+          html += `<tr>
+            <td class="mono">${p.id}</td>
+            <td>${p.role}</td>
+            <td>${canKick ? `<button type="button" class="kick" data-id="${p.id}">Kick</button>` : "—"}</td>
+          </tr>`;
+        }
+        html += "</tbody></table>";
+      }
+      wrap.innerHTML = html;
+      wrap.querySelectorAll("button.kick").forEach((btn) => {
+        btn.addEventListener("click", () => kick(btn.getAttribute("data-id")));
+      });
+    }
+
+    async function refresh() {
+      try {
+        const r = await fetch("/_autopilot/status.json", { cache: "no-store" });
+        const s = await r.json();
+        const ok = s.signalingOk && s.stunOk && s.tls && (s.stability?.ok !== false);
+        const h = document.getElementById("health");
+        h.textContent = ok ? "OK" : "DEGRADED";
+        h.className = "pill " + (ok ? "ok" : "bad");
+        document.getElementById("lan").textContent = s.lanIp;
+        document.getElementById("https").textContent = s.httpsUrl;
+        document.getElementById("wss").textContent = s.wssUrl;
+        document.getElementById("stun").textContent = "stun:" + s.lanIp + ":" + s.stunPort;
+        document.getElementById("rtt").textContent =
+          s.stability?.signalingMs != null ? s.stability.signalingMs + " ms" : "—";
+        document.getElementById("slist").textContent = s.sessionListEnabled ? "ON" : "off";
+        document.getElementById("maxp").textContent = String(s.maxPeers);
+        document.getElementById("up").textContent = Math.floor(s.uptimeSec) + "s";
+        document.getElementById("phone-url").textContent = s.httpsUrl;
+        document.getElementById("php-status").textContent = s.phpOk
+          ? "PHP demó elérhető — proxy aktív."
+          : "PHP nincs — pnpm --filter @vcc/demo-php start:lan";
+        renderPeers(s.sessions || []);
+      } catch {
+        const h = document.getElementById("health");
+        h.textContent = "ERROR";
+        h.className = "pill bad";
+      }
+    }
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

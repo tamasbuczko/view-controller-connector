@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>D2 Media · Observer</title>
+  <link rel="stylesheet" href="../showcase.css" />
+  <link rel="stylesheet" href="../assets/ui/theme.css" />
+</head>
+<body>
+  <header class="showcase-top">
+    <div>
+      <span class="showcase-tag">D2</span>
+      <h1>Media · Élő kép <span class="en">Desk — multi cam session</span></h1>
+    </div>
+    <a href="../index.html" style="color:var(--showcase-muted)">← Hub</a>
+  </header>
+  <div class="showcase-layout">
+    <aside class="showcase-rail">
+      <h2>Forgatókönyv / Script</h2>
+      <ol>
+        <li>Aktiválás → kód a laptop View-ra.<div class="en-line">Activate → join laptop View.</div></li>
+        <li>View csatlakozik → „QR (cameras group)” a telefonoknak.<div class="en-line">After View joins → Cameras group QR for phones.</div></li>
+        <li>2–4 telefon: <a href="controller.html">Camera Controller</a> + Start.<div class="en-line">Phones publish live cam slots.</div></li>
+      </ol>
+      <div class="showcase-code-box" data-showcase-code">—</div>
+      <div class="showcase-reset">
+        <button type="button" data-demo-reset>Demo reset · Új session</button>
+      </div>
+      <nav class="showcase-links">
+        <a href="view.html">Laptop View</a>
+        <a href="controller.html">Camera phone</a>
+      </nav>
+    </aside>
+    <main class="showcase-main"><div id="app"></div></main>
+  </div>
+  <script type="importmap">{"imports":{"@vcc/core":"../assets/core/index.js"}}</script>
+  <script type="module">
+    import { createSession } from "../assets/core/index.js";
+    import { mountObserver } from "../assets/ui/index.js";
+    import { buildVccConfig } from "../js/config.mjs";
+    import { wireObserverShell } from "../js/observer-shell.mjs";
+
+    const params = new URLSearchParams(location.search);
+    const config = buildVccConfig(params);
+    config.defaultMode = "n-n";
+    const session = createSession(config);
+    mountObserver(document.getElementById("app"), session, { title: "D2 Media · Observer" });
+    wireObserverShell(session, { mode: "n-n" });
+  </script>
+</body>
+</html>

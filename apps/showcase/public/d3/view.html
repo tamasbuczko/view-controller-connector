@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>D3 Mixed · View</title>
+  <link rel="stylesheet" href="../showcase.css" />
+  <link rel="stylesheet" href="../assets/ui/theme.css" />
+  <style>
+    .d3-board { text-align:center; padding:1rem 0.5rem; }
+    .d3-score { font-size:clamp(3rem,14vw,6rem); font-weight:750; font-variant-numeric:tabular-nums; }
+    .d3-clock { font-family:var(--showcase-mono); font-size:clamp(2rem,8vw,3.5rem); margin-top:.35rem; }
+    .d3-clock.is-running { color: var(--showcase-accent); }
+    .d3-cue { opacity:.8; margin-top:.5rem; min-height:1.25em; }
+  </style>
+</head>
+<body>
+  <header class="showcase-top">
+    <div>
+      <span class="showcase-tag">D3 · View</span>
+      <h1>Vegyes kijelző <span class="en">Score + clock + cam</span></h1>
+    </div>
+    <button type="button" data-client-reset class="secondary" style="font:inherit;padding:.45rem .8rem">Demo reset</button>
+  </header>
+  <div id="app"></div>
+  <script type="importmap">{"imports":{"@vcc/core":"../assets/core/index.js"}}</script>
+  <script type="module">
+    import { createSession } from "../assets/core/index.js";
+    import { mountView } from "../assets/ui/index.js";
+    import { buildVccConfig } from "../js/config.mjs";
+    import { resetClientSession } from "../js/demo-reset.mjs";
+
+    const params = new URLSearchParams(location.search);
+    const autoCode = params.get("code")?.trim().toUpperCase() || "";
+
+    const content = document.createElement("div");
+    content.className = "d3-grid";
+    content.innerHTML = `
+      <div class="d3-board">
+        <div class="vcc-live">MIXED BOARD</div>
+        <div class="d3-score" id="score">0 — 0</div>
+        <div class="d3-clock" id="clock">1:30</div>
+        <div class="d3-cue" id="cue">—</div>
+      </div>
+      <div class="d3-cam" id="cam-host"><span class="label" style="position:absolute;opacity:.5;font-size:.7rem;padding:.35rem">CAM</span></div>`;
+
+  const clockEl = content.querySelector("#clock");
+    let clockState = { remainingMs: 90000, running: false, endsAt: 0 };
+    let clockRaf = 0;
+
+    function fmtClock(ms) {
+      const s = Math.max(0, Math.ceil(ms / 1000));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${String(r).padStart(2, "0")}`;
+    }
+
+    function clockLeft() {
+      if (clockState.running && clockState.endsAt) {
+        return Math.max(0, clockState.endsAt - Date.now());
+      }
+      return Math.max(0, clockState.remainingMs);
+    }
+
+    function paintClock() {
+      const left = clockLeft();
+      clockEl.textContent = fmtClock(left);
+      clockEl.classList.toggle("is-running", clockState.running && left > 0);
+    }
+
+    function tickClock() {
+      paintClock();
+      if (clockState.running && clockLeft() > 0) {
+        clockRaf = requestAnimationFrame(tickClock);
+      }
+    }
+
+    function applyClock(p) {
+      if (!p) return;
+      clockState.remainingMs = Number(p.remainingMs) || 0;
+      clockState.running = Boolean(p.running);
+      clockState.endsAt = p.running && p.endsAt ? Number(p.endsAt) : 0;
+      if (clockState.running && !clockState.endsAt) {
+        clockState.endsAt = Date.now() + clockState.remainingMs;
+      }
+      if (clockRaf) cancelAnimationFrame(clockRaf);
+      paintClock();
+      if (clockState.running) tickClock();
+    }
+
+    const camHost = content.querySelector("#cam-host");
+    let camVideo = null;
+
+    const session = createSession(buildVccConfig(params));
+    mountView(document.getElementById("app"), session, {
+      title: "D3 Mixed View",
+      contentEl: content,
+      autoJoinCode: autoCode || undefined,
+      kiosk: Boolean(autoCode),
+    });
+
+    session.on("message", (m) => {
+      if (m.name === "score.updated" && m.payload) {
+        const p = m.payload;
+        content.querySelector("#score").textContent = `${p.aka ?? 0} — ${p.ao ?? 0}`;
+      }
+      if (m.name === "match.clock") applyClock(m.payload);
+      if (m.name === "demo.cue" && m.payload?.text) {
+        content.querySelector("#cue").textContent = String(m.payload.text);
+      }
+    });
+
+    session.on("track", (e) => {
+      if (!camVideo) {
+        camVideo = document.createElement("video");
+        camVideo.autoplay = true;
+        camVideo.muted = true;
+        camVideo.playsInline = true;
+        camHost.append(camVideo);
+      }
+      camVideo.srcObject = e.stream;
+      void camVideo.play().catch(() => {});
+    });
+
+    session.on("trackEnded", () => {
+      if (camVideo) {
+        camVideo.srcObject = null;
+        camVideo.remove();
+        camVideo = null;
+      }
+    });
+
+    paintClock();
+
+    document.querySelector("[data-client-reset]")?.addEventListener("click", () => {
+      void resetClientSession(session).then(() => location.reload());
+    });
+  </script>
+</body>
+</html>

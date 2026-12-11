@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>VCC RTSP Bridge Controller</title>
+  <style>
+    :root { color-scheme: dark; --bg:#12140f; --fg:#e8e6df; --muted:#9a978c; --ok:#3d8b5f; --bad:#c43c22; }
+    body { margin:0; font:15px/1.45 "Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--fg); padding:1.25rem; max-width:42rem; }
+    h1 { font-size:1.15rem; margin:0 0 .5rem; }
+    .muted { color:var(--muted); font-size:.9rem; }
+    video { width:100%; max-height:280px; background:#000; margin:1rem 0; }
+    .pill { display:inline-block; padding:.15rem .5rem; border-radius:2px; font-size:.75rem; font-weight:600; text-transform:uppercase; }
+    .ok { background:var(--ok); } .bad { background:var(--bad); } .warn { background:#c4a35a; color:#111; }
+    pre { white-space:pre-wrap; font-size:.8rem; color:var(--muted); }
+  </style>
+</head>
+<body>
+  <h1>RTSP → VCC Controller</h1>
+  <p class="muted">Loopback bridge page — joins only with session code / pair token from the bridge process. HLS is local-only.</p>
+  <div><span id="status" class="pill warn">boot</span> <span id="detail" class="muted"></span></div>
+  <video id="v" muted autoplay playsinline></video>
+  <pre id="log"></pre>
+  <script src="./bridge-config.js"></script>
+  <!-- MSE HLS for Chromium/Chrome; Safari/Edge can use native HLS. -->
+  <script src="./vendor/hls.min.js"></script>
+  <script type="module">
+    const params = new URLSearchParams(location.search);
+    const cfg = window.__BRIDGE_CFG__ || {};
+    const signalingUrl = params.get("wss") || cfg.signalingUrl;
+    const sessionCode = (params.get("code") || cfg.sessionCode || "").toUpperCase();
+    const pairToken = params.get("pairToken") || cfg.pairToken || "";
+    const hlsUrl = params.get("hls") || cfg.hlsUrl;
+    const stun = params.get("stun") || cfg.stunUrl || "stun:127.0.0.1:3478";
+    const iceHostFilter = params.get("ice") || cfg.iceHostFilter || "";
+    const label = params.get("label") || cfg.label || "ip-cam";
+
+    const statusEl = document.getElementById("status");
+    const detailEl = document.getElementById("detail");
+    const logEl = document.getElementById("log");
+    const video = document.getElementById("v");
+
+    function setStatus(level, text, detail = "") {
+      statusEl.className = "pill " + level;
+      statusEl.textContent = text;
+      detailEl.textContent = detail;
+    }
+    function log(msg) {
+      logEl.textContent += msg + "\n";
+    }
+
+    function waitForVideo(el, ms) {
+      const t0 = Date.now();
+      return new Promise((resolve, reject) => {
+        const tick = () => {
+          if (el.readyState >= 2 && el.videoWidth > 0) return resolve();
+          if (Date.now() - t0 > ms) {
+            return reject(new Error("HLS video not ready (black/stall gate)"));
+          }
+          setTimeout(tick, 200);
+        };
+        el.addEventListener("loadeddata", () => tick(), { once: true });
+        tick();
+      });
+    }
+
+    /**
+     * Prefer hls.js MSE whenever available.
+     * Chrome often reports canPlayType("…mpegurl") as "maybe" but cannot demux HLS
+     * natively — only Safari/Edge should take the native path.
+     */
+    async function attachHls(el, url) {
+      const Hls = window.Hls;
+      if (Hls && Hls.isSupported()) {
+        const hls = new Hls({
+          enableWorker: true,
+          lowLatencyMode: true,
+          maxBufferLength: 8,
+        });
+        await new Promise((resolve, reject) => {
+          const onError = (_evt, data) => {
+            if (data?.fatal) {
+              hls.off(Hls.Events.ERROR, onError);
+              reject(new Error("hls fatal: " + (data.type || "error")));
+            }
+          };
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            hls.off(Hls.Events.ERROR, onError);
+            resolve();
+          });
+          hls.on(Hls.Events.ERROR, onError);
+          hls.loadSource(url);
+          hls.attachMedia(el);
+        });
+        log("hls: mse (hls.js)");
+        return hls;
+      }
+      const native =
+        el.canPlayType("application/vnd.apple.mpegurl") ||
+        el.canPlayType("application/x-mpegURL");
+      if (native) {
+        el.src = url;
+        log("hls: native playlist");
+        return null;
+      }
+      throw new Error("HLS unsupported in this browser (need native or hls.js/MSE)");
+    }
+
+    if (!signalingUrl || (!sessionCode && !pairToken) || !hlsUrl) {
+      setStatus("bad", "config", "missing wss / code|token / hls");
+      throw new Error("missing bridge config");
+    }
+
+    // Fail-closed host allowlist: loopback by default; Docker may inject bridge hostname.
+    const allowedHosts = new Set([
+      "127.0.0.1",
+      "localhost",
+      "::1",
+      ...(Array.isArray(cfg.allowedHosts) ? cfg.allowedHosts : []),
+    ]);
+    if (!allowedHosts.has(location.hostname)) {
+      setStatus("bad", "security", "host not allowlisted");
+      throw new Error("host not allowlisted: " + location.hostname);
+    }
+
+    const { createSession } = await import("./vendor/core/index.js");
+
+    const catalog = [
+      { name: "score.updated", type: "state", delivery: "reliable" },
+      { name: "match.clock", type: "state", delivery: "reliable" },
+      { name: "cue.updated", type: "event", delivery: "reliable" },
+      { name: "sensor.updated", type: "state", delivery: "reliable" },
+      { name: "media.control", type: "event", delivery: "reliable" },
+    ];
+
+    const session = createSession({
+      signaling: { adapter: "websocket", url: signalingUrl },
+      media: {
+        transport: "p2p",
+        iceServers: [{ urls: stun }],
+        ...(iceHostFilter ? { iceHostFilter } : {}),
+      },
+      allowedModes: ["1-1", "1-n", "n-1", "n-n"],
+      defaultMode: "1-n",
+      disconnectPolicy: "observer+view+self-leave",
+      groupTemplates: [{ id: "main", maxMembers: 8 }],
+      catalog,
+      // Do not media-exclusive camera.live — IP cam must coexist with phone cams.
+      featureConflict: Object.fromEntries(
+        catalog.map((c) => [c.name, "last-write-wins"]),
+      ),
+    });
+
+    session.on("error", (e) => log("error: " + e.code + " " + e.message));
+    session.on("health", (h) => {
+      // Never clobber "live" with a health pill — Views already receive media.
+      if (statusEl.textContent === "live") {
+        if (h.level === "bad" || h.level === "warn") {
+          detailEl.textContent = h.signalingDetail || h.level;
+          log("health " + h.level + ": " + (h.signalingDetail || ""));
+        }
+        return;
+      }
+      if (h.level === "bad") setStatus("bad", "health", h.signalingDetail);
+      else if (h.level === "warn") setStatus("warn", "health", h.signalingDetail);
+    });
+    session.on("status", (s) => log("status: " + s));
+
+    setStatus("warn", "hls", "loading playlist…");
+    video.muted = true;
+    let hlsHandle = null;
+    try {
+      hlsHandle = await attachHls(video, hlsUrl);
+    } catch (e) {
+      setStatus("bad", "hls", String(e?.message || e));
+      throw e;
+    }
+    try {
+      await video.play();
+    } catch (e) {
+      log("autoplay: " + (e.message || e));
+    }
+
+    // Wait until we have decoded frames (avoid publishing black).
+    await waitForVideo(video, 45_000);
+    setStatus("warn", "join", "signaling…");
+
+    try {
+      await session.prepare();
+      if (pairToken) {
+        // Pair token join expects PairPayload fields — minimal from bridge inject.
+        const payload = cfg.pairPayload;
+        if (!payload?.pairToken) {
+          setStatus("bad", "token", "pairPayload missing from bridge");
+          throw new Error("pairPayload required for token join");
+        }
+        await session.joinWithPairToken(payload);
+      } else {
+        await session.joinWithCode(sessionCode, "controller");
+      }
+      log("joined as controller peer=" + session.peerId);
+    } catch (e) {
+      setStatus("bad", "join", String(e?.message || e));
+      throw e;
+    }
+
+    if (typeof video.captureStream !== "function") {
+      setStatus("bad", "capture", "captureStream unsupported in this browser");
+      throw new Error("captureStream missing");
+    }
+    const stream = video.captureStream();
+    const track = stream.getVideoTracks()[0];
+    if (!track) {
+      setStatus("bad", "track", "no video track from HLS");
+      throw new Error("no track");
+    }
+
+    try {
+      await session.publishMedia({
+        kind: "camera",
+        track,
+        stream,
+        label,
+        to: "*",
+      });
+    } catch (e) {
+      setStatus("bad", "publish", String(e?.message || e));
+      throw e;
+    }
+    setStatus("ok", "live", "publishing " + label);
+    log("publishMedia ok — Views should see IP cam");
+
+    // Do not destroy() on pagehide — that kills auto-reconnect on Wi‑Fi flaps.
+    window.addEventListener("beforeunload", () => {
+      try {
+        hlsHandle?.destroy?.();
+      } catch {
+        /* ignore */
+      }
+    });
+  </script>
+</body>
+</html>

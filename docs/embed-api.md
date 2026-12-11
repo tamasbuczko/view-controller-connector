@@ -3,6 +3,12 @@
 A **teljes típusos szerződés:** [api-surface.md](api-surface.md).  
 Ez a lap a PHP / bármely host **bekötési mintája**.
 
+**Új fejlesztőknek:** kezdd a [quickstart.md](quickstart.md) lépésekkel (`pnpm autopilot` vagy lokál signaling).  
+**Üzenet minták:** [catalog-cookbook.md](catalog-cookbook.md).  
+**Kész példák:** [`examples/vanilla`](../examples/vanilla) (`pnpm example:vanilla`), [`examples/php`](../examples/php) (`pnpm example:php`), [`examples/react`](../examples/react).
+
+**Licence (Site key, offline):** másold a gyökér [`licence.example.json`](../licence.example.json) fájlt `licence.json` néven; érvénytelen / hiányzó fájl → **demo mód** (console warn, session tovább fut). Opcionálisan add át a host configban: `licence: { ... }` a `createSession` előtt.
+
 ## Minimális PHP minta
 
 ```php

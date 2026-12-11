@@ -41,5 +41,19 @@ A VCC-nél a **cyber security mindig megelőzi a kényelmet**. Érzékeny adat *
 - [x] `session.list` kapu (nem publikus directory)  
 - [ ] Függőségek: ismert CVE-k ellenőrzése release előtt (emberi lépés)  
 
+## Autopilot — stabilitás + biztonság (#1)
+
+A kereskedelmi Autopilotnál a **stabilitás és a biztonság megelőz minden feature-t és marketinget**. Részletes SLO + kapuk: [autopilot-master-plan.md](autopilot-master-plan.md) §0.1.
+
+Röviden kötelező:
+
+1. **TLS** Autopilot módban (WSS/HTTPS) — HTTP cam path tiltva.  
+2. **Join** csak kód/token; nincs publikus session directory; rate limit.  
+3. **Fail-closed catalog** + megbízható `peerId`; illetéktelen üzenet/join elutasítva.  
+4. **Nincs akadozás a demó/release kapun:** üzenet p95 és media stall mérése; regresszió = blokkoló.  
+5. **Peer lista + kick** a tray-en; diagnosztika zip tokenek nélkül.  
+6. Release: CVE scan; cél: signed Windows artifact.
+
+Red team mini minden fázis végén: rossz kód, lejárt QR, ismeretlen `name` → mind reject.
 
 Részletek: [signaling-protocol.md](signaling-protocol.md), [api-surface.md](api-surface.md), [decisions.md](decisions.md).

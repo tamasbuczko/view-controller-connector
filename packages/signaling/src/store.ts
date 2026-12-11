@@ -4,14 +4,23 @@ import { peerId, sessionCode, sessionId, token } from "./crypto-util.js";
 export type Role = "observer" | "view" | "controller";
 export type ConnectionMode = "1-1" | "1-n" | "n-1" | "n-n";
 
+/** Soft-disconnect window for session.resume (Wi‑Fi toggle). */
+export const RESUME_GRACE_MS = 20_000;
+
 export interface Peer {
   id: string;
   role: Role;
-  ws: WebSocket;
+  ws: WebSocket | null;
   sessionId: string | null;
   label?: string;
   /** Controller joined by session code → auto-link new Views. */
   openMesh?: boolean;
+  /** Secret for session.resume — never logged. */
+  resumeToken: string;
+  /** Set when WS dropped but peer kept for grace resume. */
+  detachedAt: number | null;
+  /** Last app/protocol pong (or connect) — half-open detection. */
+  lastPongAt: number;
 }
 
 export interface Link {
@@ -66,9 +75,95 @@ export class Store {
   codeIndex = new Map<string, string>();
 
   addPeer(ws: WebSocket): Peer {
-    const p: Peer = { id: peerId(), role: "observer", ws, sessionId: null };
+    const p: Peer = {
+      id: peerId(),
+      role: "observer",
+      ws,
+      sessionId: null,
+      resumeToken: token(),
+      detachedAt: null,
+      lastPongAt: Date.now(),
+    };
     this.peers.set(p.id, p);
     return p;
+  }
+
+  /**
+   * Keep peer + links during grace; do not broadcast leave yet.
+   * Does not close the socket — callers that need to drop a stale live WS
+   * should close it after softDetach (see resumePeer force path).
+   */
+  softDetach(id: string): Peer | null {
+    const peer = this.peers.get(id);
+    if (!peer) return null;
+    peer.ws = null;
+    peer.detachedAt = Date.now();
+    return peer;
+  }
+
+  /**
+   * Rebind a fresh WS peer object to a session identity.
+   * Mutates `live` in place so the connection closure keeps working.
+   *
+   * Wi‑Fi race: the phone often opens a new socket + session.resume before
+   * the old WS close arrives. If the orphan still looks "attached" but the
+   * resumeToken matches, force soft-detach then resume (A2 ≤15 s).
+   */
+  resumePeer(
+    live: Peer,
+    orphanId: string,
+    resumeToken: string,
+    graceMs = RESUME_GRACE_MS,
+  ):
+    | { ok: true; peer: Peer; forcedDetach: boolean }
+    | { ok: false; code: "TOKEN_INVALID" | "SESSION_NOT_FOUND" } {
+    const orphan = this.peers.get(orphanId);
+    if (!orphan || !orphan.sessionId) {
+      return { ok: false, code: "SESSION_NOT_FOUND" };
+    }
+    if (orphan.resumeToken !== resumeToken) {
+      return { ok: false, code: "TOKEN_INVALID" };
+    }
+
+    let forcedDetach = false;
+    if (orphan.detachedAt == null) {
+      // Stale live socket still mapped — detach so resume can claim identity.
+      const staleWs = orphan.ws;
+      this.softDetach(orphanId);
+      forcedDetach = true;
+      if (staleWs && staleWs !== live.ws) {
+        try {
+          staleWs.close(4001, "replaced-by-resume");
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
+    if (!orphan.detachedAt) {
+      return { ok: false, code: "SESSION_NOT_FOUND" };
+    }
+    if (Date.now() - orphan.detachedAt > graceMs) {
+      return { ok: false, code: "SESSION_NOT_FOUND" };
+    }
+    const newWs = live.ws;
+    if (!newWs) return { ok: false, code: "SESSION_NOT_FOUND" };
+
+    this.peers.delete(live.id);
+    this.peers.delete(orphan.id);
+
+    live.id = orphan.id;
+    live.role = orphan.role;
+    live.sessionId = orphan.sessionId;
+    live.openMesh = orphan.openMesh;
+    live.label = orphan.label;
+    live.resumeToken = orphan.resumeToken;
+    live.detachedAt = null;
+    live.lastPongAt = Date.now();
+    live.ws = newWs;
+
+    this.peers.set(live.id, live);
+    return { ok: true, peer: live, forcedDetach };
   }
 
   removePeer(id: string): void {
@@ -139,7 +234,13 @@ export class Store {
   topology(sessionId: string) {
     const room = this.sessions.get(sessionId);
     if (!room) return null;
-    const peers = this.peersInSession(sessionId).map((p) => ({
+    // Soft-detached peers stay in the store for session.resume but drop out of
+    // the live topology so Observer updates on Wi‑Fi off (heartbeat/close).
+    const livePeers = this.peersInSession(sessionId).filter(
+      (p) => p.detachedAt == null,
+    );
+    const liveIds = new Set(livePeers.map((p) => p.id));
+    const peers = livePeers.map((p) => ({
       id: p.id,
       role: p.role,
       label: p.label,
@@ -153,9 +254,11 @@ export class Store {
       peers,
       groups: [...room.groups.entries()].map(([id, members]) => ({
         id,
-        members,
+        members: members.filter((m) => liveIds.has(m)),
       })),
-      links: [...room.links],
+      links: room.links.filter(
+        (l) => liveIds.has(l.controllerId) && liveIds.has(l.viewId),
+      ),
     };
   }
 

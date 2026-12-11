@@ -1,22 +1,26 @@
 import { VccClientError } from "./errors.js";
 import type { RecordOpts, ReplayQuery, ReplaySession } from "./types.js";
 
+interface Archive {
+  blob: Blob;
+  from: number;
+  to: number;
+}
+
 /**
- * Continuous local MediaRecorder.
- *
- * Important: timeslice blobs are only valid when concatenated **in full order
- * from the init segment**. Slicing "last N seconds" of clusters while keeping
- * an old init causes Chrome to stick on the first frame. So we keep a rolling
- * recorder segment, and for replay we finalize → full Blob → seek to last N.
+ * Continuous local MediaRecorder with an archive ring.
+ * Segments are complete WebMs; replay seeks across them as one timeline.
  */
 export class LocalRecorder {
   private recorder: MediaRecorder | null = null;
   private stream: MediaStream | null = null;
   private parts: Blob[] = [];
+  private archives: Archive[] = [];
   private active = false;
   private mimeType = "";
   private startedAt = 0;
   private watchdogTimer: ReturnType<typeof setTimeout> | null = null;
+  private rollTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly maxWindowMs: number;
   private onActiveChange?: (active: boolean) => void;
   private onError?: (e: unknown) => void;
@@ -26,7 +30,7 @@ export class LocalRecorder {
     onActiveChange?: (active: boolean) => void;
     onError?: (e: unknown) => void;
   }) {
-    this.maxWindowMs = (opts?.maxWindowSeconds ?? 60) * 1000;
+    this.maxWindowMs = (opts?.maxWindowSeconds ?? 1800) * 1000;
     this.onActiveChange = opts?.onActiveChange;
     this.onError = opts?.onError;
   }
@@ -36,17 +40,42 @@ export class LocalRecorder {
   }
 
   get bufferedMs(): number {
-    if (!this.active && !this.parts.length) return 0;
-    return Math.max(0, Date.now() - this.startedAt);
+    this.trimArchives();
+    const now = Date.now();
+    if (this.archives.length) {
+      const end = this.active ? now : this.archives[this.archives.length - 1].to;
+      return Math.max(0, end - this.archives[0].from);
+    }
+    if (this.active || this.parts.length) {
+      return Math.max(0, now - this.startedAt);
+    }
+    return 0;
+  }
+
+  /** Wall-clock span of current archives (ms). */
+  archiveSpanMs(): number {
+    this.trimArchives();
+    if (!this.archives.length) return 0;
+    return Math.max(
+      0,
+      this.archives[this.archives.length - 1].to - this.archives[0].from,
+    );
   }
 
   start(stream: MediaStream, _opts?: RecordOpts): void {
     if (this.active) return;
+    this.archives = [];
     this.beginSegment(stream);
   }
 
+  /** Continue same bout — do not clear archives. */
+  resume(stream: MediaStream): void {
+    if (this.active) return;
+    this.beginSegment(stream, true);
+  }
+
   async stop(): Promise<void> {
-    await this.finalizeSegment();
+    await this.finalizeIntoArchive();
     this.stream = null;
     if (this.active) {
       this.active = false;
@@ -54,100 +83,123 @@ export class LocalRecorder {
     }
   }
 
-  buildBlob(_query: ReplayQuery): Blob {
-    if (!this.parts.length) {
-      throw new VccClientError(
-        "RECORDING_FAILED",
-        "no recorded media yet — wait a few seconds after REC",
-      );
-    }
-    const type = this.parts[0]?.type || this.mimeType || "video/webm";
-    return new Blob(this.parts, { type });
-  }
-
-  async openReplay(query: ReplayQuery): Promise<ReplaySession> {
-    if (!this.stream && !this.parts.length && !this.recorder) {
-      throw new VccClientError(
-        "RECORDING_FAILED",
-        "no recorded media yet — wait a few seconds after REC",
-      );
-    }
-
-    const wasActive = this.active;
+  /**
+   * Flush current segment into archives and immediately continue recording
+   * on the same stream (small gap). Used for live review without ending the bout.
+   */
+  async checkpoint(): Promise<void> {
     const stream = this.stream;
-
-    // Finalize so Chrome emits a complete, playable WebM (not a cluster slice)
-    await this.finalizeSegment();
-
-    if (!this.parts.length) {
-      throw new VccClientError(
-        "RECORDING_FAILED",
-        "no recorded media yet — wait a few seconds after REC",
-      );
-    }
-
-    const blob = this.buildBlob(query);
-    if (blob.size < 64) {
-      throw new VccClientError(
-        "RECORDING_FAILED",
-        "recording buffer too small — wait longer",
-      );
-    }
-
-    // Roll into a fresh segment so live REC continues
+    const wasActive = this.active;
+    await this.finalizeIntoArchive();
+    this.recorder = null;
     if (wasActive && stream?.getTracks().some((t) => t.readyState === "live")) {
-      this.parts = [];
       this.beginSegment(stream, true);
     } else if (wasActive) {
       this.active = false;
       this.onActiveChange?.(false);
     }
+  }
 
-    const url = URL.createObjectURL(blob);
-    const video = document.createElement("video");
-    video.playsInline = true;
-    video.controls = false;
-    video.preload = "auto";
-    video.src = url;
-    let closed = false;
+  buildBlob(query: ReplayQuery): Blob {
+    const selected = this.selectArchives(query);
+    if (!selected.length) {
+      throw new VccClientError(
+        "RECORDING_FAILED",
+        "no recorded media yet — wait a few seconds after REC",
+      );
+    }
+    if (selected.length === 1) return selected[0].blob;
+    return selected[selected.length - 1].blob;
+  }
 
-    const lastSeconds = query.lastSeconds ?? 6;
+  /** All archive blobs (for bout export). */
+  exportArchives(): Archive[] {
+    this.trimArchives();
+    return [...this.archives];
+  }
 
-    await prepareWebmPlayback(video, lastSeconds);
+  async openReplay(
+    query: ReplayQuery,
+    opts?: { skipCheckpoint?: boolean },
+  ): Promise<ReplaySession> {
+    if (!this.stream && !this.archives.length && !this.parts.length && !this.recorder) {
+      throw new VccClientError(
+        "RECORDING_FAILED",
+        "no recorded media yet — wait a few seconds after REC",
+      );
+    }
 
-    const session: ReplaySession = {
-      play() {
-        void video.play().catch(() => {
-          /* controls still work */
-        });
-      },
-      pause() {
-        video.pause();
-      },
-      setRate(rate: number) {
-        video.playbackRate = Math.min(2, Math.max(0.25, rate));
-      },
-      seek(offsetMs: number) {
-        const t = offsetMs / 1000;
-        if (Number.isFinite(video.duration)) {
-          video.currentTime = Math.min(Math.max(0, t), video.duration);
-        } else {
-          video.currentTime = Math.max(0, t);
-        }
-      },
-      getElement() {
-        return closed ? null : video;
-      },
-      close() {
-        if (closed) return;
-        closed = true;
-        video.pause();
-        video.removeAttribute("src");
-        video.load();
-        URL.revokeObjectURL(url);
-      },
-    };
-    return session;
+    if (!opts?.skipCheckpoint) {
+      if (this.active) {
+        await this.checkpoint();
+      } else {
+        await this.finalizeIntoArchive();
+      }
+    }
+
+    const selected = this.selectArchives(query);
+    if (!selected.length) {
+      throw new VccClientError(
+        "RECORDING_FAILED",
+        "no recorded media yet — wait a few seconds after REC",
+      );
+    }
+
+    const lastSeconds = query.lastSeconds;
+    const playAll =
+      lastSeconds == null ||
+      lastSeconds <= 0 ||
+      lastSeconds >= this.maxWindowMs / 1000;
+
+    const wallMs = Math.max(
+      0,
+      selected[selected.length - 1].to - selected[0].from,
+    );
+
+    return createPlaylistSession(selected, {
+      lastSeconds: playAll ? null : lastSeconds,
+      fallbackDurationMs: wallMs,
+    });
+  }
+
+  private selectArchives(query: ReplayQuery): Archive[] {
+    this.trimArchives();
+    if (!this.archives.length) return [];
+
+    const now = Date.now();
+    let from = query.fromTs;
+    if (query.lastSeconds != null && query.lastSeconds > 0) {
+      from = now - query.lastSeconds * 1000;
+    }
+    if (from == null) {
+      return [...this.archives];
+    }
+
+    const out: Archive[] = [];
+    for (let i = this.archives.length - 1; i >= 0; i--) {
+      out.unshift(this.archives[i]);
+      if (this.archives[i].from <= from) break;
+    }
+    return out.length ? out : this.archives.slice(-1);
+  }
+
+  private async finalizeIntoArchive(): Promise<void> {
+    const from = this.startedAt || Date.now();
+    await this.finalizeSegment();
+    if (!this.parts.length) return;
+    const type = this.parts[0]?.type || this.mimeType || "video/webm";
+    const blob = new Blob(this.parts, { type });
+    this.parts = [];
+    if (blob.size < 64) return;
+    this.archives.push({ blob, from, to: Date.now() });
+    this.trimArchives();
+  }
+
+  private trimArchives(): void {
+    const cutoff = Date.now() - this.maxWindowMs;
+    while (this.archives.length > 1 && this.archives[0].to < cutoff) {
+      this.archives.shift();
+    }
   }
 
   private beginSegment(stream: MediaStream, resume = false): void {
@@ -184,14 +236,9 @@ export class LocalRecorder {
         );
         void this.stop();
       };
-      // No timeslice: one contiguous WebM until finalize (replay-safe)
       rec.start();
-      if (!resume) {
-        this.active = true;
-        this.onActiveChange?.(true);
-      } else {
-        this.active = true;
-      }
+      this.active = true;
+      if (!resume) this.onActiveChange?.(true);
       this.startWatchdog();
       this.scheduleRoll();
     } catch (e) {
@@ -204,24 +251,18 @@ export class LocalRecorder {
     }
   }
 
-  /** Periodically finalize+restart so the buffer stays near maxWindow. */
-  private rollTimer: ReturnType<typeof setTimeout> | null = null;
-
+  /** Only roll when hitting max window — one file per bout in normal use. */
   private scheduleRoll(): void {
     if (this.rollTimer) clearTimeout(this.rollTimer);
-    // Keep segments short enough that "last 6s" seek lands inside current file
-    const rollMs = Math.min(this.maxWindowMs, 15_000);
     this.rollTimer = setTimeout(() => {
       void this.rollSegment();
-    }, rollMs);
+    }, this.maxWindowMs);
   }
 
   private async rollSegment(): Promise<void> {
     if (!this.active || !this.stream) return;
     const stream = this.stream;
-    await this.finalizeSegment();
-    // Drop previous segment — next replay uses the fresh window
-    this.parts = [];
+    await this.finalizeIntoArchive();
     if (stream.getTracks().some((t) => t.readyState === "live")) {
       this.beginSegment(stream, true);
     }
@@ -285,6 +326,7 @@ export class LocalRecorder {
         const rec = this.createRecorder(stream);
         this.recorder = rec;
         this.parts = [];
+        this.startedAt = Date.now();
         rec.ondataavailable = (ev) => {
           if (ev.data && ev.data.size > 0) this.parts.push(ev.data);
         };
@@ -316,52 +358,185 @@ export class LocalRecorder {
   }
 }
 
-/**
- * MediaRecorder WebM often reports duration=Infinity and appears frozen on
- * frame 0 until we force Chrome to compute duration, then seek to last N.
- */
-function prepareWebmPlayback(
-  video: HTMLVideoElement,
-  lastSeconds: number,
-): Promise<void> {
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = () => {
-      if (done) return;
-      done = true;
-      const dur = video.duration;
-      if (Number.isFinite(dur) && dur > 0) {
-        video.currentTime = Math.max(0, dur - lastSeconds);
-      }
-      resolve();
-    };
+function createPlaylistSession(
+  archives: Archive[],
+  opts: { lastSeconds: number | null; fallbackDurationMs?: number },
+): Promise<ReplaySession> {
+  const video = document.createElement("video");
+  video.playsInline = true;
+  video.setAttribute("playsinline", "");
+  video.controls = false;
+  video.muted = true;
+  video.preload = "auto";
 
-    const forceDuration = () => {
-      if (done) return;
-      if (Number.isFinite(video.duration) && video.duration !== Infinity) {
-        finish();
+  let closed = false;
+  let url: string | null = null;
+  let index = 0;
+  const spans = archives.map((a) => Math.max(1, a.to - a.from));
+  const totalWall = spans.reduce((a, b) => a + b, 0);
+  const fallbackMs = Math.max(opts.fallbackDurationMs ?? 0, totalWall);
+
+  const revoke = () => {
+    if (url) {
+      URL.revokeObjectURL(url);
+      url = null;
+    }
+  };
+
+  const loadIndex = (i: number): Promise<void> =>
+    new Promise((resolve, reject) => {
+      if (closed || i < 0 || i >= archives.length) {
+        resolve();
         return;
       }
-      const cleanup = () => {
-        video.removeEventListener("timeupdate", cleanup);
-        video.removeEventListener("seeked", cleanup);
-        finish();
+      index = i;
+      revoke();
+      url = URL.createObjectURL(archives[i].blob);
+      const onReady = () => {
+        video.removeEventListener("loadeddata", onReady);
+        video.removeEventListener("error", onErr);
+        resolve();
       };
-      video.addEventListener("timeupdate", cleanup);
-      video.addEventListener("seeked", cleanup);
-      try {
-        video.currentTime = 1e101;
-      } catch {
-        finish();
-      }
-      setTimeout(finish, 900);
-    };
+      const onErr = () => {
+        video.removeEventListener("loadeddata", onReady);
+        video.removeEventListener("error", onErr);
+        reject(new Error("webm load failed"));
+      };
+      video.addEventListener("loadeddata", onReady, { once: true });
+      video.addEventListener("error", onErr, { once: true });
+      video.src = url;
+      video.load();
+      setTimeout(onReady, 2000);
+    });
 
-    if (video.readyState >= 1) forceDuration();
-    else {
-      video.addEventListener("loadedmetadata", forceDuration, { once: true });
-      setTimeout(forceDuration, 1200);
+  const mediaDur = () => {
+    if (Number.isFinite(video.duration) && video.duration !== Infinity && video.duration > 0) {
+      return video.duration;
     }
+    return spans[index] / 1000;
+  };
+
+  const seekWall = async (offsetMs: number) => {
+    let t = Math.max(0, offsetMs);
+    let i = 0;
+    while (i < spans.length - 1 && t >= spans[i]) {
+      t -= spans[i];
+      i++;
+    }
+    if (i !== index) {
+      await loadIndex(i);
+    }
+    const localSec = Math.min(t / 1000, Math.max(0, mediaDur() - 0.05));
+    try {
+      video.currentTime = localSec;
+    } catch {
+      /* ignore */
+    }
+  };
+
+  video.addEventListener("ended", () => {
+    if (closed) return;
+    if (index + 1 < archives.length) {
+      void loadIndex(index + 1).then(() => {
+        video.currentTime = 0;
+        void video.play().catch(() => undefined);
+      });
+    }
+  });
+
+  return (async () => {
+    let startMs = 0;
+    if (opts.lastSeconds != null && opts.lastSeconds > 0) {
+      startMs = Math.max(0, fallbackMs - opts.lastSeconds * 1000);
+    }
+    await loadIndex(0);
+    await forceWebmDuration(video);
+    await seekWall(startMs);
+    // Don't autoplay here — UI calls play() after videos are in the DOM
+
+    const session: ReplaySession = {
+      async play() {
+        if (closed) return;
+        if (video.ended) {
+          await seekWall(0);
+        }
+        try {
+          await video.play();
+        } catch (e) {
+          throw new VccClientError(
+            "RECORDING_FAILED",
+            e instanceof Error ? e.message : "video.play failed",
+            { cause: e },
+          );
+        }
+      },
+      pause() {
+        video.pause();
+      },
+      setRate(rate: number) {
+        video.playbackRate = Math.min(2, Math.max(0.25, rate));
+      },
+      async seek(offsetMs: number) {
+        await seekWall(offsetMs);
+      },
+      getElement() {
+        return closed ? null : video;
+      },
+      getVideos() {
+        return closed ? [] : [video];
+      },
+      getDurationMs() {
+        if (closed) return 0;
+        if (
+          Number.isFinite(video.duration) &&
+          video.duration !== Infinity &&
+          video.duration > 0
+        ) {
+          return Math.round(video.duration * 1000);
+        }
+        return fallbackMs;
+      },
+      close() {
+        if (closed) return;
+        closed = true;
+        video.pause();
+        video.removeAttribute("src");
+        video.load();
+        revoke();
+      },
+    };
+    return session;
+  })();
+}
+
+function forceWebmDuration(video: HTMLVideoElement): Promise<void> {
+  return new Promise((resolve) => {
+    if (
+      Number.isFinite(video.duration) &&
+      video.duration !== Infinity &&
+      video.duration > 0
+    ) {
+      resolve();
+      return;
+    }
+    const done = () => resolve();
+    const onSeeked = () => {
+      video.removeEventListener("seeked", onSeeked);
+      try {
+        video.currentTime = 0;
+      } catch {
+        /* ignore */
+      }
+      done();
+    };
+    video.addEventListener("seeked", onSeeked);
+    try {
+      video.currentTime = 1e101;
+    } catch {
+      done();
+      return;
+    }
+    setTimeout(done, 1200);
   });
 }
 

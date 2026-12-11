@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>D3 Mixed · Score</title>
+  <link rel="stylesheet" href="../showcase.css" />
+  <link rel="stylesheet" href="../assets/ui/theme.css" />
+</head>
+<body>
+  <header class="showcase-top">
+    <div>
+      <span class="showcase-tag">D3 · Score</span>
+      <h1>Pont + óra <span class="en">Score + clock controller</span></h1>
+    </div>
+  </header>
+  <div id="app"></div>
+  <script type="importmap">{"imports":{"@vcc/core":"../assets/core/index.js"}}</script>
+  <script type="module">
+    import { createSession } from "../assets/core/index.js";
+    import { mountController } from "../assets/ui/index.js";
+    import { buildVccConfig } from "../js/config.mjs";
+
+    const params = new URLSearchParams(location.search);
+    let stored = "";
+    try {
+      stored = (localStorage.getItem("vcc.controller.lastSessionCode") || "")
+        .trim()
+        .toUpperCase();
+    } catch {
+      /* ignore */
+    }
+    const autoCode =
+      params.get("code")?.trim().toUpperCase() || stored || "";
+    const session = createSession(buildVccConfig(params));
+    mountController(document.getElementById("app"), session, {
+      title: "D3 Score",
+      mode: "score",
+      autoJoinCode: autoCode || undefined,
+      compact: Boolean(autoCode),
+    });
+  </script>
+</body>
+</html>

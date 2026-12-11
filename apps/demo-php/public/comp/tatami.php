@@ -8,7 +8,7 @@ $config = require dirname(__DIR__) . '/config.php';
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Tatami desk — VCC</title>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;600&family=Syne:wght@700&display=swap" rel="stylesheet" />
+  <?php require dirname(__DIR__) . '/partials/fonts.php'; ?>
   <link rel="stylesheet" href="/assets/ui/theme.css" />
   <link rel="stylesheet" href="/comp/comp.css" />
 </head>

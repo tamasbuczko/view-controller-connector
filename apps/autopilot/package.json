@@ -1,0 +1,18 @@
+{
+  "name": "@vcc/autopilot",
+  "private": true,
+  "version": "0.1.0",
+  "description": "VCC Autopilot — one-machine LAN runtime (signaling + STUN + HTTPS)",
+  "type": "module",
+  "scripts": {
+    "start": "node ./src/index.mjs",
+    "typecheck": "node -e \"process.exit(0)\""
+  },
+  "dependencies": {
+    "http-proxy": "^1.18.1",
+    "selfsigned": "^2.4.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

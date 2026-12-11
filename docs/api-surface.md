@@ -100,6 +100,11 @@ interface Session {
   stopLocalRecording(): Promise<void>;
   openReplay(query: ReplayQuery): Promise<ReplaySession>;
 
+  /** A2 — connection health (ICE / DataChannel / black-cam / signaling) */
+  getHealth(): ConnectionHealth;
+  /** A2 — anonymized diagnostics (no tokens / secrets) */
+  exportDiagnostics(): Promise<DiagnosticsExport>;
+
   on<E extends keyof SessionEvents>(event: E, handler: SessionEvents[E]): () => void;
   destroy(): Promise<void>;
 }
@@ -237,6 +242,8 @@ interface SessionEvents {
   conflict: (e: { name: string; strategy: ConflictStrategy; winnerPeerId?: string }) => void;
   error: (e: VccError) => void;
   recording: (e: { active: boolean }) => void;
+  /** A2 — periodic / on-change connection health */
+  health: (h: ConnectionHealth) => void;
 }
 ```
 

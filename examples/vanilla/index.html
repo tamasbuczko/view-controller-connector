@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="hu">
+  <head>
+    <meta charset="utf-8" />
+    <title>VCC embed — vanilla</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 42rem; margin: 2rem auto; }
+      pre { background: #f4f4f4; padding: 0.75rem; overflow: auto; }
+      button { margin: 0.25rem; }
+    </style>
+  </head>
+  <body>
+    <h1>VCC vanilla példa</h1>
+    <p>
+      Signaling: <code id="sig"></code> · Szerep:
+      <select id="role">
+        <option value="observer">observer</option>
+        <option value="view">view</option>
+        <option value="controller">controller</option>
+      </select>
+    </p>
+    <p>
+      Session kód:
+      <input id="code" placeholder="ABC123" />
+    </p>
+    <button data-act="go">Start</button>
+    <button data-act="score" hidden>+1 aka</button>
+    <pre id="log"></pre>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

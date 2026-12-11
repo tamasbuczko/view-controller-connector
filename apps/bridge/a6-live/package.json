@@ -1,0 +1,11 @@
+{
+  "name": "@vcc/a6-live",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A6 live gate: Path A RTSP ingest (phone) + MQTT publish verify",
+  "dependencies": {
+    "aedes": "^0.51.3",
+    "mqtt": "^5.10.3"
+  }
+}

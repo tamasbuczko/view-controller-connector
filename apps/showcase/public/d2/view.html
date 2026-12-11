@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>D2 Media · View</title>
+  <link rel="stylesheet" href="../showcase.css" />
+  <link rel="stylesheet" href="../assets/ui/theme.css" />
+</head>
+<body>
+  <header class="showcase-top">
+    <div>
+      <span class="showcase-tag">D2 · View</span>
+      <h1>4 kamera slot <span class="en">Laptop multi-cam grid</span></h1>
+    </div>
+    <button type="button" class="secondary" data-client-reset style="font:inherit;padding:.45rem .8rem">Demo reset</button>
+  </header>
+  <div id="app"></div>
+  <script type="importmap">{"imports":{"@vcc/core":"../assets/core/index.js"}}</script>
+  <script type="module">
+    import { createSession } from "../assets/core/index.js";
+    import { mountView } from "../assets/ui/index.js";
+    import { buildVccConfig } from "../js/config.mjs";
+    import { resetClientSession } from "../js/demo-reset.mjs";
+
+    const params = new URLSearchParams(location.search);
+    const autoCode = params.get("code")?.trim().toUpperCase() || "";
+
+    const content = document.createElement("div");
+    content.innerHTML = `
+      <p class="vcc-live" style="text-align:center;margin:0 0 .35rem">LIVE CAM · ÉLŐ KÉP</p>
+      <p id="cam-status" style="text-align:center;opacity:.75;font-family:var(--showcase-mono);font-size:.85rem">0 / 4 cam</p>
+      <div class="d2-board" id="tiles"></div>`;
+
+    const tiles = content.querySelector("#tiles");
+    const slots = [];
+    for (let i = 0; i < 4; i++) {
+      const slot = document.createElement("div");
+      slot.className = "d2-slot";
+      slot.innerHTML = `<span class="label">CAM ${i + 1}</span>`;
+      tiles.append(slot);
+      slots.push(slot);
+    }
+
+    const videos = new Map();
+
+    function placeBoard() {
+      const list = [...videos.values()].filter((v) => v.srcObject);
+      for (const s of slots) {
+        for (const child of [...s.children]) {
+          if (child.tagName === "VIDEO") child.remove();
+        }
+      }
+      list.forEach((video, i) => {
+        if (i < 4) slots[i].append(video);
+      });
+      content.querySelector("#cam-status").textContent = `${list.length} / 4 cam`;
+    }
+
+    const session = createSession(buildVccConfig(params));
+    mountView(document.getElementById("app"), session, {
+      title: "D2 Media View",
+      contentEl: content,
+      autoJoinCode: autoCode || undefined,
+      kiosk: Boolean(autoCode),
+    });
+
+    session.on("track", (e) => {
+      let video = videos.get(e.publicationId);
+      if (!video) {
+        video = document.createElement("video");
+        video.autoplay = true;
+        video.playsInline = true;
+        video.muted = true;
+        video.setAttribute("playsinline", "");
+        videos.set(e.publicationId, video);
+      }
+      video.srcObject = e.stream;
+      void video.play().catch(() => {});
+      placeBoard();
+    });
+
+    session.on("trackEnded", (publicationId) => {
+      const video = videos.get(publicationId);
+      if (video) {
+        video.srcObject = null;
+        videos.delete(publicationId);
+      }
+      placeBoard();
+    });
+
+    document.querySelector("[data-client-reset]")?.addEventListener("click", () => {
+      void resetClientSession(session).then(() => location.reload());
+    });
+  </script>
+</body>
+</html>

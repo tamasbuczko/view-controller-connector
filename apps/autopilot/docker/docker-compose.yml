@@ -1,0 +1,28 @@
+# VCC Autopilot Linux / Docker parity (A5)
+# From repo root:
+#   docker compose -f apps/autopilot/docker/docker-compose.yml up --build
+services:
+  autopilot:
+    build:
+      context: ../../..
+      dockerfile: apps/autopilot/docker/Dockerfile
+    ports:
+      - "8443:8443"
+      - "3478:3478/udp"
+    environment:
+      VCC_ENV: production
+      VCC_HTTPS_PORT: "8443"
+      VCC_STUN_PORT: "3478"
+      VCC_SIGNALING_PORT: "8787"
+      VCC_ALLOW_SESSION_LIST: "0"
+      # Set to container-reachable LAN IP or host.docker.internal for demos
+      VCC_LAN_IP: ${VCC_LAN_IP:-}
+      VCC_ALLOWED_ORIGINS: ${VCC_ALLOWED_ORIGINS:-https://127.0.0.1:8443}
+      VCC_MAX_PEERS: ${VCC_MAX_PEERS:-24}
+      VCC_REGEN_CERTS: ${VCC_REGEN_CERTS:-1}
+    volumes:
+      - autopilot-certs:/app/certs
+    restart: unless-stopped
+
+volumes:
+  autopilot-certs:

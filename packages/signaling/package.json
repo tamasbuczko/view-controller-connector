@@ -8,6 +8,7 @@
     "start": "tsx src/server.ts",
     "test": "tsx --test src/**/*.test.ts",
     "test:s3": "node ./scripts/test-s3.mjs",
+    "test:resume": "node ./scripts/test-resume.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

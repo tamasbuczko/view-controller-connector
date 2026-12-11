@@ -1,0 +1,139 @@
+# A6 Path B unattended E2E stack (ffmpeg in containers — not on host)
+# docker compose -f apps/autopilot/docker/docker-compose.rtsp.yml up --build --abort-on-container-exit
+#
+# Test RTSP: MediaMTX + ffmpeg testsrc (NOT rtsp://127.0.0.1/nope)
+# Startup is gated with healthchecks so autopilot TLS + bridge HLS are ready
+# before e2e-pathb starts the 10-minute soak.
+
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:1.9.3
+    restart: unless-stopped
+    # Image has no wget/curl — readiness is covered by bridge RTSP probe retries.
+
+  rtsp-source:
+    image: linuxserver/ffmpeg:version-7.1-cli
+    depends_on:
+      - mediamtx
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        sleep 2
+        exec ffmpeg -hide_banner -loglevel warning -re \
+          -f lavfi -i testsrc=size=640x360:rate=15 \
+          -f lavfi -i sine=frequency=440:sample_rate=44100 \
+          -c:v libx264 -preset ultrafast -tune zerolatency -pix_fmt yuv420p -g 30 \
+          -c:a aac -f rtsp -rtsp_transport tcp \
+          rtsp://mediamtx:8554/test
+    restart: unless-stopped
+
+  autopilot:
+    build:
+      context: ../../..
+      dockerfile: apps/autopilot/docker/Dockerfile
+    environment:
+      VCC_ENV: production
+      VCC_HTTPS_PORT: "8443"
+      VCC_STUN_PORT: "3478"
+      VCC_SIGNALING_PORT: "8787"
+      VCC_ALLOW_SESSION_LIST: "0"
+      # Hostname for DNS SAN + compose DNS; certs.mjs skips type-7 for non-IP values
+      VCC_LAN_IP: autopilot
+      VCC_ALLOWED_ORIGINS: >-
+        https://autopilot:8443,
+        https://127.0.0.1:8443,
+        http://bridge-rtsp:8791,
+        http://127.0.0.1:8791,
+        http://e2e-pathb:9300,
+        null
+      VCC_MAX_PEERS: "24"
+      VCC_REGEN_CERTS: "1"
+      NODE_TLS_REJECT_UNAUTHORIZED: "0"
+    ports:
+      - "8443:8443"
+      - "3478:3478/udp"
+    volumes:
+      - autopilot-certs:/app/certs
+    restart: unless-stopped
+    healthcheck:
+      # Require signalingOk — HTTPS alone is not enough for WSS / session mint
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "process.env.NODE_TLS_REJECT_UNAUTHORIZED='0';fetch('https://127.0.0.1:8443/_autopilot/status.json').then(r=>r.json()).then(j=>process.exit(j&&j.signalingOk?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 20s
+
+  bridge-rtsp:
+    build:
+      context: ../../..
+      dockerfile: apps/autopilot/docker/Dockerfile.bridge
+    depends_on:
+      mediamtx:
+        condition: service_started
+      rtsp-source:
+        condition: service_started
+      autopilot:
+        condition: service_healthy
+    environment:
+      RTSP_URL: rtsp://mediamtx:8554/test
+      RTSP_TRANSPORT: tcp
+      BRIDGE_RTSP_WAIT_MS: "120000"
+      BRIDGE_RTSP_RETRY_MS: "2000"
+      VCC_SIGNALING_URL: wss://autopilot:8443
+      VCC_STUN_URL: stun:autopilot:3478
+      # Placeholder — e2e mints a real code and opens controller with ?code=
+      VCC_SESSION_CODE: PLACEHOLDER
+      BRIDGE_OPEN_BROWSER: "0"
+      BRIDGE_BIND_HOST: "0.0.0.0"
+      BRIDGE_HLS_PORT: "8791"
+      BRIDGE_ACCESS_TOKEN: dockertesttoken01
+      BRIDGE_CAM_LABEL: docker-testsrc
+      BRIDGE_ALLOWED_HOSTS: bridge-rtsp,127.0.0.1,localhost
+    ports:
+      - "8791:8791"
+    restart: unless-stopped
+    healthcheck:
+      # 403 on bare / means token gate is up (server listening)
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:8791/').then(r=>process.exit(r.status===403||r.status===200?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+      start_period: 30s
+
+  e2e-pathb:
+    build:
+      context: ./e2e-pathb
+      dockerfile: Dockerfile
+    depends_on:
+      bridge-rtsp:
+        condition: service_healthy
+      autopilot:
+        condition: service_healthy
+      rtsp-source:
+        condition: service_started
+    environment:
+      E2E_SOAK_MS: ${E2E_SOAK_MS:-600000}
+      BRIDGE_HTTP: http://bridge-rtsp:8791
+      BRIDGE_ACCESS_TOKEN: dockertesttoken01
+      VCC_SIGNALING_URL: wss://autopilot:8443
+      VCC_STUN_URL: stun:autopilot:3478
+      NODE_TLS_REJECT_UNAUTHORIZED: "0"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    # One-shot verifier
+    restart: "no"
+
+volumes:
+  autopilot-certs:

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>D3 Mixed · Observer</title>
+  <link rel="stylesheet" href="../showcase.css" />
+  <link rel="stylesheet" href="../assets/ui/theme.css" />
+</head>
+<body>
+  <header class="showcase-top">
+    <div>
+      <span class="showcase-tag">D3</span>
+      <h1>Mixed · Parancs + média <span class="en">Scoreboard + cam + cues</span></h1>
+    </div>
+    <a href="../index.html" style="color:var(--showcase-muted)">← Hub</a>
+  </header>
+  <div class="showcase-layout">
+    <aside class="showcase-rail">
+      <h2>Forgatókönyv / Script</h2>
+      <ol>
+        <li>View csatlakozik a kijelzőn.<div class="en-line">Display joins with session code.</div></li>
+        <li>1 telefon score · 1 telefon kamera.<div class="en-line"><a href="controller-score.html">Score</a> + <a href="controller-camera.html">Camera</a>.</div></li>
+        <li>Óra Start a score controlleren → élő óra + pont a View-n.<div class="en-line">Clock start updates board + cam tile.</div></li>
+      </ol>
+      <div class="showcase-code-box" data-showcase-code">—</div>
+      <div class="showcase-reset">
+        <button type="button" data-demo-reset>Demo reset · Új session</button>
+      </div>
+      <nav class="showcase-links">
+        <a href="view.html">Mixed View</a>
+        <a href="controller-score.html">Score controller</a>
+        <a href="controller-camera.html">Camera controller</a>
+      </nav>
+    </aside>
+    <main class="showcase-main"><div id="app"></div></main>
+  </div>
+  <script type="importmap">{"imports":{"@vcc/core":"../assets/core/index.js"}}</script>
+  <script type="module">
+    import { createSession } from "../assets/core/index.js";
+    import { mountObserver } from "../assets/ui/index.js";
+    import { buildVccConfig } from "../js/config.mjs";
+    import { wireObserverShell } from "../js/observer-shell.mjs";
+
+    const session = createSession(buildVccConfig(new URLSearchParams(location.search)));
+    mountObserver(document.getElementById("app"), session, { title: "D3 Mixed · Observer" });
+    wireObserverShell(session, { mode: "n-n" });
+  </script>
+</body>
+</html>

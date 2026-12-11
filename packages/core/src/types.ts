@@ -18,6 +18,28 @@ export type SessionStatus =
   | "closing"
   | "closed";
 
+export type HealthLevel = "ok" | "warn" | "bad";
+
+export interface PeerHealth {
+  peerId: string;
+  ice: string;
+  connection: string;
+  dcState: string;
+  dcBuffered: number;
+  framesDelta: number | null;
+  blackCam: boolean;
+  lastRttMs: number | null;
+  level: HealthLevel;
+}
+
+export interface ConnectionHealth {
+  ts: number;
+  signaling: HealthLevel;
+  signalingDetail: string;
+  peers: PeerHealth[];
+  level: HealthLevel;
+}
+
 export type VccErrorCode =
   | "CONFIG_INVALID"
   | "MODE_NOT_ALLOWED"
@@ -74,6 +96,12 @@ export interface VccConfig {
   media?: {
     transport: "p2p" | "sfu";
     iceServers?: IceServersConfig[];
+    /**
+     * Only advertise/accept host|srflx ICE addresses under this prefix
+     * (e.g. `"192.168.137."`). Drops Chrome mDNS `*.local` host candidates
+     * that break laptop-hotspot P2P. Set from `VCC_LAN_IP` in demó config.
+     */
+    iceHostFilter?: string;
   };
   allowedModes: ConnectionMode[];
   defaultMode: ConnectionMode;
@@ -82,6 +110,11 @@ export interface VccConfig {
   catalog: CatalogEntry[];
   featureConflict?: Record<string, ConflictStrategy>;
   limits?: { maxPeers?: number; maxCameras?: number };
+  /**
+   * Offline `licence.json` body. Invalid / missing → demo mode (warn only).
+   * @see packages/core/src/licence.ts
+   */
+  licence?: unknown;
 }
 
 export type PairingTarget =
@@ -179,6 +212,15 @@ export interface RecordOpts {
   stream?: MediaStream;
   /** Live preview <video> elements — drawn to canvas for MediaRecorder. */
   videos?: HTMLVideoElement[];
+  /**
+   * Clockwise quarter-turns (0–3) when sampling preview into the record
+   * canvas. Default 0 = natural phone orientation (portrait/landscape as filmed).
+   */
+  rotateQuarterTurns?: number;
+  /**
+   * Resume same bout after replay — keep existing archives, do not wipe buffer.
+   */
+  continueBout?: boolean;
 }
 
 export interface ReplayQuery {
@@ -189,11 +231,16 @@ export interface ReplayQuery {
 }
 
 export interface ReplaySession {
-  play(): void;
+  play(): Promise<void>;
   pause(): void;
   setRate(rate: number): void;
-  seek(offsetMs: number): void;
-  getElement(): HTMLVideoElement | null;
+  seek(offsetMs: number): Promise<void>;
+  /** Single <video> or multi-cam grid container (optional host). */
+  getElement(): HTMLElement | null;
+  /** Synced lane videos (0–4). */
+  getVideos(): HTMLVideoElement[];
+  /** Max duration across lanes (ms); 0 if unknown. */
+  getDurationMs(): number;
   close(): void;
 }
 
@@ -217,4 +264,6 @@ export interface SessionEvents {
   }) => void;
   error: (e: VccError) => void;
   recording: (e: { active: boolean }) => void;
+  /** A2 connection health (ICE / DC / black-cam / signaling). */
+  health: (h: ConnectionHealth) => void;
 }

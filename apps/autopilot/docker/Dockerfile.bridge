@@ -1,0 +1,39 @@
+# VCC RTSP bridge Path B — ffmpeg inside image (do not install on host)
+FROM node:22-bookworm-slim
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ffmpeg ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+RUN corepack enable
+
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
+COPY packages/core/package.json ./packages/core/
+COPY apps/bridge/rtsp/package.json ./apps/bridge/rtsp/
+
+RUN pnpm install --filter @vcc/bridge-rtsp... --filter @vcc/core... --frozen-lockfile \
+  || pnpm install --filter @vcc/bridge-rtsp... --filter @vcc/core...
+
+# Copy sources only — do not COPY the whole packages/core tree (that wipes
+# pnpm's packages/core/node_modules and breaks the tsup CLI used by `build`).
+COPY packages/core/src ./packages/core/src
+COPY packages/core/tsconfig.json ./packages/core/tsconfig.json
+COPY apps/bridge/rtsp ./apps/bridge/rtsp
+
+# ESM only in the image (skip --dts): runtime needs dist JS, not declaration emit.
+RUN pnpm --filter @vcc/core exec tsup src/index.ts --format esm --clean
+
+# Ensure Chromium HLS path has hls.js (prefer already-vendored file from build context).
+RUN if [ ! -f apps/bridge/rtsp/src/public/vendor/hls.min.js ]; then \
+      node ./apps/bridge/rtsp/scripts/vendor-hls.mjs; \
+    fi \
+ && test -f apps/bridge/rtsp/src/public/vendor/hls.min.js
+
+ENV BRIDGE_OPEN_BROWSER=0
+ENV BRIDGE_BIND_HOST=0.0.0.0
+ENV BRIDGE_HLS_PORT=8791
+
+EXPOSE 8791/tcp
+WORKDIR /app
+CMD ["node", "./apps/bridge/rtsp/src/index.mjs"]

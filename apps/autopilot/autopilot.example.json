@@ -1,0 +1,8 @@
+{
+  "httpsPort": 8443,
+  "signalingPort": 8787,
+  "stunPort": 3478,
+  "phpTarget": "http://127.0.0.1:8080",
+  "maxPeers": 24,
+  "lanIp": ""
+}

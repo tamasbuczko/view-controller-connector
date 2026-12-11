@@ -9,52 +9,96 @@ $tatami = isset($_GET['tatami']) ? (string) $_GET['tatami'] : '';
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>VCC Video Ref</title>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;600&family=Syne:wght@700&display=swap" rel="stylesheet" />
+  <?php require __DIR__ . '/partials/fonts.php'; ?>
   <link rel="stylesheet" href="/assets/ui/theme.css" />
   <style>
     body { margin: 0; }
     .ref-layout {
-      display: grid;
-      gap: .75rem;
-      margin-top: .5rem;
-    }
-    .ref-layout.reviewing {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
-      align-items: start;
-    }
-    .grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-      gap: .5rem;
-    }
-    .grid video {
-      width: 100%;
-      background: #12140f;
-      aspect-ratio: 16/9;
-      object-fit: cover;
-    }
-    .replay-stage {
+      margin-top: .35rem;
+      display: flex;
+      flex-direction: column;
+      gap: .45rem;
       min-height: 0;
+    }
+    .cam-board {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      gap: .35rem;
+      width: 100%;
+      max-height: min(62vh, 720px);
+      aspect-ratio: 16 / 9;
       background: #0a0b09;
       border: 1px solid color-mix(in srgb, var(--vcc-ink) 18%, transparent);
     }
-    .replay-stage video {
-      width: 100%;
-      max-height: min(70vh, 720px);
-      aspect-ratio: 16/9;
-      object-fit: contain;
-      background: #12140f;
-      display: block;
+    .cam-board.is-focus {
+      grid-template-columns: 1fr;
+      grid-template-rows: 1fr;
     }
-    .bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin-top: .75rem; }
+    .cam-board.is-focus .cam-slot:not(.is-zoomed) { display: none; }
+    .cam-slot {
+      position: relative;
+      min-height: 0;
+      background: #12140f;
+      overflow: hidden;
+      cursor: pointer;
+    }
+    .cam-slot .cam-label {
+      position: absolute;
+      left: .4rem;
+      top: .3rem;
+      z-index: 1;
+      font-family: var(--font-mono);
+      font-size: .65rem;
+      opacity: .55;
+      color: #fff;
+      pointer-events: none;
+    }
+    .cam-slot video {
+      width: 100%;
+      height: 100%;
+      /* portrait phones letterbox inside the tile — no page scroll */
+      object-fit: contain;
+      display: block;
+      background: #12140f;
+    }
+    .transport {
+      display: none;
+      flex-wrap: wrap;
+      gap: .5rem;
+      align-items: center;
+      padding: .5rem .6rem;
+      background: color-mix(in srgb, var(--vcc-ink) 6%, transparent);
+      border: 1px solid color-mix(in srgb, var(--vcc-ink) 16%, transparent);
+    }
+    .transport.is-on { display: flex; }
+    .transport input[type="range"] {
+      flex: 1 1 12rem;
+      min-width: 8rem;
+      accent-color: var(--vcc-live, #c43c22);
+    }
+    .transport .t-time {
+      font-family: var(--font-mono);
+      font-size: .8rem;
+      opacity: .85;
+      min-width: 7.5rem;
+    }
+    .bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
     .rec { color: var(--vcc-live); font-family: var(--font-mono); font-size: .85rem; }
     .rec[data-on="1"]::before { content: "● "; animation: vcc-pulse 1.2s ease-in-out infinite; }
     @media (prefers-reduced-motion: reduce) {
       .rec[data-on="1"]::before { animation: none; }
     }
     @keyframes vcc-pulse { 50% { opacity: .35; } }
-    @media (max-width: 900px) {
-      .ref-layout.reviewing { grid-template-columns: 1fr; }
+    #live-host {
+      position: fixed;
+      left: -9999px;
+      top: 0;
+      width: 4px;
+      height: 4px;
+      overflow: hidden;
+      opacity: 0;
+      pointer-events: none;
     }
   </style>
 </head>
@@ -71,25 +115,31 @@ $tatami = isset($_GET['tatami']) ? (string) $_GET['tatami'] : '';
     import { mountView } from "/assets/ui/index.js";
 
     const content = document.createElement("div");
-    content.innerHTML = `<div class="vcc-live" style="text-align:center">VIDEO REF</div>
+    content.innerHTML = `<div class="vcc-live" style="text-align:center">VIDEO REF · 4 CAM</div>
       <div class="rec" id="rec" data-on="0">REC off</div>
       <div class="vcc-status" id="rec-status" style="font-size:.85rem;opacity:.85;min-height:1.2em"></div>
       <div class="ref-layout" id="layout">
-        <div class="grid" id="tiles"></div>
-        <div class="replay-stage" id="replay-host" hidden></div>
+        <div class="cam-board" id="tiles"></div>
+        <div class="transport" id="transport" aria-label="Visszajátszás">
+          <button type="button" class="vcc-btn" id="tr-play">Play</button>
+          <button type="button" class="vcc-btn secondary" id="tr-pause">Pause</button>
+          <input type="range" id="tr-seek" min="0" max="1000" value="0" step="1" />
+          <span class="t-time" id="tr-time">0:00 / 0:00</span>
+          <button type="button" class="vcc-btn secondary" id="tr-slow">0.5×</button>
+          <button type="button" class="vcc-btn secondary" id="tr-1x">1×</button>
+          <button type="button" class="vcc-btn secondary" id="tr-grid">4 cam</button>
+          <button type="button" class="vcc-btn secondary" id="tr-live">Élő nézet</button>
+        </div>
       </div>
-      <div class="bar" role="toolbar" aria-label="Replay">
-        <button type="button" class="vcc-btn" id="rec-start">REC start</button>
+      <div id="live-host" aria-hidden="true"></div>
+      <div class="bar" role="toolbar">
+        <button type="button" class="vcc-btn" id="rec-start">REC start (meccs)</button>
+        <button type="button" class="vcc-btn" id="btn-review">Visszajátszás</button>
+        <button type="button" class="vcc-btn secondary" id="btn-archive">Meccs vége · archív</button>
         <button type="button" class="vcc-btn secondary" id="rec-stop">REC stop</button>
-        <button type="button" class="vcc-btn" id="replay6" title="Billentyű: R">Replay 6s</button>
-        <button type="button" class="vcc-btn" id="replay10" title="Billentyű: T">Replay 10s</button>
-        <button type="button" class="vcc-btn secondary" id="slow" title="Billentyű: S">0.5×</button>
-        <button type="button" class="vcc-btn secondary" id="rate1">1×</button>
-        <button type="button" class="vcc-btn secondary" id="export10">Export 10s</button>
-        <button type="button" class="vcc-btn secondary" id="close-replay" title="Esc">Bezárás</button>
       </div>
       <p class="vcc-status" style="font-size:.75rem;opacity:.65;margin-top:.35rem">
-        R = 6s · T = 10s · S = lassítás · Esc = bezárás — az élő kép közben is megy
+        Visszajátszás = REC szünet · Élő nézet = REC folytatás · álló cam letterbox · Meccs vége = archív
       </p>`;
 
     const session = createSession(window.__VCC_CONFIG__);
@@ -100,14 +150,47 @@ $tatami = isset($_GET['tatami']) ? (string) $_GET['tatami'] : '';
       kiosk: Boolean(window.__VCC_AUTO_CODE__),
     });
 
-    const layout = content.querySelector("#layout");
     const tiles = content.querySelector("#tiles");
+    const liveHost = content.querySelector("#live-host");
+    const transport = content.querySelector("#transport");
     const recEl = content.querySelector("#rec");
     const statusEl = content.querySelector("#rec-status");
-    const replayHost = content.querySelector("#replay-host");
+    const seekEl = content.querySelector("#tr-seek");
+    const timeEl = content.querySelector("#tr-time");
+    const slotEls = [];
     const videos = new Map();
     let replay = null;
     let recStarted = false;
+    let reviewMode = false;
+    let seekDragging = false;
+    let rafClock = 0;
+    let zoomedSlot = -1;
+    let liveBoutId = "";
+
+    for (let i = 0; i < 4; i++) {
+      const slot = document.createElement("div");
+      slot.className = "cam-slot";
+      slot.dataset.slot = String(i);
+      slot.innerHTML = `<span class="cam-label">CAM ${i + 1}</span>`;
+      slot.addEventListener("click", () => toggleZoom(i));
+      tiles.append(slot);
+      slotEls.push(slot);
+    }
+
+    // Poll host for live bout id (archive link)
+    async function refreshLiveBout() {
+      const tatami = window.__VCC_TATAMI__;
+      if (!tatami) return;
+      try {
+        const res = await fetch(`/comp/api/tatami.php?id=${encodeURIComponent(tatami)}`);
+        const data = await res.json();
+        liveBoutId = data.liveBout?.id || "";
+      } catch {
+        /* ignore */
+      }
+    }
+    void refreshLiveBout();
+    setInterval(() => void refreshLiveBout(), 5000);
 
     function setStatus(msg, isError) {
       statusEl.textContent = msg || "";
@@ -118,26 +201,78 @@ $tatami = isset($_GET['tatami']) ? (string) $_GET['tatami'] : '';
       return e?.message || e?.code || String(e);
     }
 
-    session.on("recording", (e) => {
-      recEl.dataset.on = e.active ? "1" : "0";
-      recEl.textContent = e.active ? "REC" : "REC off";
-      if (e.active) setStatus("Felvétel fut — pár mp után replay OK");
-    });
-
-    session.on("error", (e) => {
-      setStatus(errMsg(e), true);
-    });
+    function fmt(sec) {
+      if (!Number.isFinite(sec) || sec < 0) sec = 0;
+      const s = Math.floor(sec % 60);
+      const m = Math.floor(sec / 60);
+      return `${m}:${String(s).padStart(2, "0")}`;
+    }
 
     function previewVideos() {
       return [...videos.values()].filter((v) => v.srcObject);
     }
 
-    async function startRecFromPreviews() {
-      const list = previewVideos();
-      if (!list.length) {
-        throw new Error("nincs élő preview video");
+    function rebindLive(video) {
+      const stream = video.srcObject;
+      if (stream) {
+        video.srcObject = null;
+        video.srcObject = stream;
       }
-      // Wait until at least one tile actually has pixels
+      video.muted = true;
+      video.playsInline = true;
+      video.setAttribute("playsinline", "");
+      void video.play().catch(() => {});
+    }
+
+    function clearBoardVideos() {
+      for (const slot of slotEls) {
+        for (const child of [...slot.children]) {
+          if (child.tagName === "VIDEO") child.remove();
+        }
+        slot.classList.remove("is-zoomed");
+      }
+      tiles.classList.remove("is-focus");
+      zoomedSlot = -1;
+    }
+
+    function placeLiveBoard() {
+      clearBoardVideos();
+      liveHost.replaceChildren();
+      const list = previewVideos();
+      list.forEach((video, i) => {
+        rebindLive(video);
+        if (i < 4) slotEls[i].append(video);
+      });
+    }
+
+    /** Keep live sinks decoding for REC while review shows replay in slots. */
+    function parkLiveForReview() {
+      liveHost.replaceChildren();
+      for (const video of previewVideos()) {
+        rebindLive(video);
+        liveHost.append(video);
+      }
+    }
+
+    function toggleZoom(slotIndex) {
+      if (zoomedSlot === slotIndex) {
+        tiles.classList.remove("is-focus");
+        slotEls[slotIndex].classList.remove("is-zoomed");
+        zoomedSlot = -1;
+        return;
+      }
+      for (const s of slotEls) s.classList.remove("is-zoomed");
+      zoomedSlot = slotIndex;
+      slotEls[slotIndex].classList.add("is-zoomed");
+      tiles.classList.add("is-focus");
+    }
+
+    async function startRecFromPreviews() {
+      if (reviewMode) exitReview();
+      placeLiveBoard();
+      const list = previewVideos();
+      if (!list.length) throw new Error("nincs élő preview — telefonon Camera Start");
+      for (const v of list) rebindLive(v);
       await new Promise((resolve) => {
         const t0 = Date.now();
         const tick = () => {
@@ -145,19 +280,184 @@ $tatami = isset($_GET['tatami']) ? (string) $_GET['tatami'] : '';
             resolve();
             return;
           }
-          if (Date.now() - t0 > 4000) {
-            resolve();
-            return;
-          }
-          requestAnimationFrame(tick);
+          if (Date.now() - t0 > 5000) resolve();
+          else requestAnimationFrame(tick);
         };
         tick();
       });
+      if (!list.some((v) => v.videoWidth > 0)) {
+        throw new Error("nincs képkocka — Camera Stop/Start a telefonon");
+      }
       await session.startLocalRecording({
-        windowSeconds: 60,
+        windowSeconds: 1800,
         videos: previewVideos(),
+        rotateQuarterTurns: 0,
       });
+      recStarted = true;
+      setStatus(`REC meccs · ${previewVideos().length} cam`);
     }
+
+    function stopClock() {
+      if (rafClock) cancelAnimationFrame(rafClock);
+      rafClock = 0;
+    }
+
+    function tickTransport() {
+      if (!replay) return;
+      if (!seekDragging) {
+        const vids = replay.getVideos();
+        const v = vids[0];
+        const durMs = replay.getDurationMs() || 1;
+        const cur = v && Number.isFinite(v.currentTime) ? v.currentTime : 0;
+        // Map playlist wall time roughly via first video + index unknown — use currentTime of active
+        seekEl.max = String(durMs);
+        const approx = Math.min(durMs, Math.floor(cur * 1000));
+        if (!seekDragging) seekEl.value = String(approx);
+        timeEl.textContent = `${fmt(approx / 1000)} / ${fmt(durMs / 1000)}`;
+      }
+      rafClock = requestAnimationFrame(tickTransport);
+    }
+
+    async function enterReview() {
+      try {
+        if (replay) {
+          replay.close();
+          replay = null;
+        }
+        setStatus("REC leáll, replay betöltése…");
+        // Stops REC and opens archives (REC resumes only on Élő nézet)
+        replay = await session.openReplay({});
+        recStarted = false;
+        let vids = replay.getVideos?.() || [];
+        if (!vids.length && replay.getElement() instanceof HTMLVideoElement) {
+          vids = [replay.getElement()];
+        }
+        if (!vids.length) {
+          setStatus("Replay: üres — várj pár mp-et REC után", true);
+          replay.close();
+          replay = null;
+          return;
+        }
+        reviewMode = true;
+        parkLiveForReview();
+        clearBoardVideos();
+        vids.forEach((v, i) => {
+          if (i < 4) slotEls[i].append(v);
+        });
+        transport.classList.add("is-on");
+        await new Promise((r) => setTimeout(r, 200));
+        await replay.seek(0);
+        try {
+          await replay.play();
+        } catch (pe) {
+          setStatus("Play hiba: " + errMsg(pe) + " — próbáld a cam controls ▶", true);
+        }
+        const durMs = Math.max(1, replay.getDurationMs());
+        seekEl.max = String(durMs);
+        seekEl.value = "0";
+        stopClock();
+        tickTransport();
+        setStatus(`Replay · ${fmt(durMs / 1000)} · REC szünetel`);
+      } catch (err) {
+        setStatus("Replay: " + errMsg(err), true);
+        reviewMode = false;
+        transport.classList.remove("is-on");
+        placeLiveBoard();
+      }
+    }
+
+    async function exitReview() {
+      stopClock();
+      replay?.close();
+      replay = null;
+      reviewMode = false;
+      transport.classList.remove("is-on");
+      placeLiveBoard();
+      // Continue same bout recording
+      try {
+        await session.startLocalRecording({
+          windowSeconds: 1800,
+          videos: previewVideos(),
+          rotateQuarterTurns: 0,
+          continueBout: true,
+        });
+        recStarted = true;
+        setStatus("Élő nézet · REC folytatódik");
+      } catch (err) {
+        setStatus("Élő OK, REC: " + errMsg(err) + " — nyomj REC start", true);
+      }
+    }
+
+    async function archiveBout() {
+      try {
+        await refreshLiveBout();
+        if (!liveBoutId) {
+          setStatus("Nincs élő meccs (desk: indíts küzdelmet)", true);
+          return;
+        }
+        if (reviewMode) exitReview();
+        setStatus("Archív: felvétel lezárása…");
+        await session.stopLocalRecording();
+        recStarted = false;
+
+        // Re-open finalize path: stop already archived in LocalRecorder;
+        // export via a fresh openReplay then read blobs from object URLs is fragile.
+        // Instead download via openReplay videos' src before close.
+        const r = await session.openReplay({});
+        const vids = r.getVideos?.() || [];
+        const fd = new FormData();
+        fd.append("tatamiId", window.__VCC_TATAMI__ || "");
+        fd.append("boutId", liveBoutId);
+        let n = 0;
+        for (let i = 0; i < vids.length; i++) {
+          const src = vids[i].src;
+          if (!src) continue;
+          const blob = await fetch(src).then((res) => res.blob());
+          if (blob.size < 64) continue;
+          fd.append(`cam${i}`, blob, `cam${i + 1}.webm`);
+          n++;
+        }
+        r.close();
+        if (!n) {
+          setStatus("Archív: nincs menthető cam fájl", true);
+          return;
+        }
+        const res = await fetch("/comp/api/archive-bout.php", {
+          method: "POST",
+          body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "archive failed");
+        setStatus(
+          `Archív OK · ${data.aka?.name || "AKA"} vs ${data.ao?.name || "AO"} · következő meccshez REC start`,
+        );
+        placeLiveBoard();
+      } catch (err) {
+        setStatus("Archív: " + errMsg(err), true);
+      }
+    }
+
+    session.on("recording", (e) => {
+      recEl.dataset.on = e.active ? "1" : "0";
+      recEl.textContent = e.active ? "REC" : "REC off";
+      if (e.active) setStatus("Felvétel fut (meccs)");
+    });
+
+    session.on("error", (e) => setStatus(errMsg(e), true));
+
+    // Score controller clock Start → meccs megy: auto REC (reviewből is kilép)
+    session.on("message", (m) => {
+      if (m.name !== "match.clock" || !m.payload?.running) return;
+      if (recStarted) return;
+      void (async () => {
+        try {
+          if (reviewMode) await exitReview();
+          else await startRecFromPreviews();
+        } catch (err) {
+          setStatus("Óra Start → REC: " + errMsg(err), true);
+        }
+      })();
+    });
 
     session.on("track", (e) => {
       let video = videos.get(e.publicationId);
@@ -166,22 +466,18 @@ $tatami = isset($_GET['tatami']) ? (string) $_GET['tatami'] : '';
         video.autoplay = true;
         video.playsInline = true;
         video.muted = true;
+        video.setAttribute("playsinline", "");
         video.dataset.pub = e.publicationId;
-        tiles.append(video);
         videos.set(e.publicationId, video);
       }
       video.srcObject = e.stream;
       void video.play().catch(() => {});
-      if (!recStarted) {
-        recStarted = true;
+      if (!reviewMode) placeLiveBoard();
+      else parkLiveForReview();
+      setStatus(`Cam · ${previewVideos().length}/4`);
+      if (!recStarted && !reviewMode) {
         void startRecFromPreviews().catch((err) => {
-          recStarted = false;
           setStatus("REC start: " + errMsg(err), true);
-        });
-      } else {
-        // New camera joined — rebuild record source from all tiles
-        void startRecFromPreviews().catch((err) => {
-          setStatus("REC refresh: " + errMsg(err), true);
         });
       }
     });
@@ -193,107 +489,72 @@ $tatami = isset($_GET['tatami']) ? (string) $_GET['tatami'] : '';
         video.remove();
         videos.delete(publicationId);
       }
+      if (!reviewMode) placeLiveBoard();
     });
 
-    async function openReplay(lastSeconds) {
-      try {
-        if (replay) replay.close();
-        setStatus("Replay betöltése…");
-        replay = await session.openReplay({ lastSeconds });
-        const el = replay.getElement();
-        if (!el) {
-          setStatus("Replay: üres elem", true);
-          return;
-        }
-        el.muted = false;
-        el.controls = true;
-        el.addEventListener("error", () => {
-          setStatus("Replay lejátszás hiba (WebM)", true);
-        }, { once: true });
-        el.addEventListener("playing", () => {
-          setStatus(`Replay ${lastSeconds}s`);
-        }, { once: true });
-        replayHost.hidden = false;
-        layout.classList.add("reviewing");
-        replayHost.replaceChildren(el);
-        replay.play();
-      } catch (err) {
-        setStatus("Replay: " + errMsg(err), true);
-      }
-    }
-
-    function closeReplay() {
-      replay?.close();
-      replay = null;
-      replayHost.replaceChildren();
-      replayHost.hidden = true;
-      layout.classList.remove("reviewing");
-      setStatus("");
-    }
-
-    async function exportClip(lastSeconds) {
-      try {
-        const r = await session.openReplay({ lastSeconds });
-        const el = r.getElement();
-        const src = el?.src;
-        if (!src) {
-          r.close();
-          setStatus("Export: nincs media", true);
-          return;
-        }
-        const a = document.createElement("a");
-        a.href = src;
-        const tatami = window.__VCC_TATAMI__ || "mat";
-        a.download = `vcc-${tatami}-${Date.now()}-${lastSeconds}s.webm`;
-        a.click();
-        setTimeout(() => r.close(), 1500);
-        setStatus("Export indítva");
-      } catch (err) {
-        setStatus("Export: " + errMsg(err), true);
-      }
-    }
-
     content.querySelector("#rec-start").onclick = () => {
-      recStarted = true;
       void startRecFromPreviews().catch((err) => {
-        recStarted = false;
-        setStatus("REC start: " + errMsg(err), true);
+        setStatus("REC: " + errMsg(err), true);
       });
     };
     content.querySelector("#rec-stop").onclick = () => {
       void session.stopLocalRecording();
       recStarted = false;
     };
-    content.querySelector("#replay6").onclick = () => void openReplay(6);
-    content.querySelector("#replay10").onclick = () => void openReplay(10);
-    content.querySelector("#slow").onclick = () => {
-      replay?.setRate(0.5);
-      setStatus("Lassítás 0.5×");
+    content.querySelector("#btn-review").onclick = () => void enterReview();
+    content.querySelector("#btn-archive").onclick = () => void archiveBout();
+
+    content.querySelector("#tr-play").onclick = () => {
+      void (async () => {
+        if (!replay) return;
+        try {
+          await replay.seek(Number(seekEl.value) || 0);
+          await replay.play();
+          setStatus("Lejátszás…");
+        } catch (e) {
+          setStatus("Play: " + errMsg(e), true);
+        }
+      })();
     };
-    content.querySelector("#rate1").onclick = () => {
-      replay?.setRate(1);
-      setStatus("Sebesség 1×");
+    content.querySelector("#tr-pause").onclick = () => replay?.pause();
+    content.querySelector("#tr-slow").onclick = () => replay?.setRate(0.5);
+    content.querySelector("#tr-1x").onclick = () => replay?.setRate(1);
+    content.querySelector("#tr-grid").onclick = () => {
+      tiles.classList.remove("is-focus");
+      for (const s of slotEls) s.classList.remove("is-zoomed");
+      zoomedSlot = -1;
     };
-    content.querySelector("#export10").onclick = () => void exportClip(10);
-    content.querySelector("#close-replay").onclick = () => closeReplay();
+    content.querySelector("#tr-live").onclick = () => void exitReview();
+
+    seekEl.addEventListener("pointerdown", () => {
+      seekDragging = true;
+      replay?.pause();
+    });
+    seekEl.addEventListener("pointerup", () => {
+      seekDragging = false;
+    });
+    seekEl.addEventListener("input", () => {
+      const ms = Number(seekEl.value) || 0;
+      void replay?.seek(ms);
+      const dur = (replay?.getDurationMs() || 0) / 1000;
+      timeEl.textContent = `${fmt(ms / 1000)} / ${fmt(dur)}`;
+    });
 
     window.addEventListener("keydown", (ev) => {
       const tag = (ev.target && ev.target.tagName) || "";
       if (tag === "INPUT" || tag === "TEXTAREA") return;
-      const k = ev.key.toLowerCase();
-      if (k === "r") {
+      if (ev.key === "Escape" && reviewMode) {
         ev.preventDefault();
-        void openReplay(6);
-      } else if (k === "t") {
+        if (zoomedSlot >= 0) content.querySelector("#tr-grid").click();
+        else exitReview();
+      } else if (ev.key === " " && reviewMode) {
         ev.preventDefault();
-        void openReplay(10);
-      } else if (k === "s" && replay) {
-        ev.preventDefault();
-        replay.setRate(0.5);
-        setStatus("Lassítás 0.5×");
-      } else if (k === "escape" && replay) {
-        ev.preventDefault();
-        closeReplay();
+        const v = replay?.getVideos?.()?.[0];
+        if (v && !v.paused) replay.pause();
+        else {
+          replay?.seek(Number(seekEl.value) || 0);
+          replay?.play();
+        }
       }
     });
   </script>

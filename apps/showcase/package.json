@@ -1,0 +1,14 @@
+{
+  "name": "@vcc/showcase",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build:assets": "node ./scripts/copy-assets.mjs",
+    "start": "node ./scripts/copy-assets.mjs ; npx --yes serve public -p 8090",
+    "prestart": "node ./scripts/copy-assets.mjs"
+  },
+  "devDependencies": {
+    "@vcc/core": "workspace:*",
+    "@vcc/ui": "workspace:*"
+  }
+}

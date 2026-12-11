@@ -1,21 +1,33 @@
+export interface CanvasMixerOpts {
+  width?: number;
+  height?: number;
+  /**
+   * Clockwise quarter-turns applied when sampling the preview into the
+   * record canvas. Phone WebRTC frames are often 90° CCW vs the live
+   * <video> paint — default `1` (= 90° CW) corrects that.
+   */
+  rotateQuarterTurns?: number;
+}
+
 /**
  * Build a local MediaStream for MediaRecorder from already-playing preview
- * <video> elements (the ones showing live WebRTC). Drawing those into a canvas
- * avoids track.clone() black-frames and dual-sink freezes.
+ * <video> elements. Always goes through canvas so we can fix orientation.
  */
 export class CanvasRecordMixer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly videos: HTMLVideoElement[] = [];
+  private readonly rotateQuarterTurns: number;
   private raf = 0;
   private stream: MediaStream | null = null;
   private stopped = false;
   private hasDrawnFrame = false;
 
-  constructor() {
+  constructor(opts?: CanvasMixerOpts) {
     this.canvas = document.createElement("canvas");
-    this.canvas.width = 1280;
-    this.canvas.height = 720;
+    this.canvas.width = opts?.width ?? 1280;
+    this.canvas.height = opts?.height ?? 720;
+    this.rotateQuarterTurns = ((opts?.rotateQuarterTurns ?? 0) % 4 + 4) % 4;
     const ctx = this.canvas.getContext("2d", { alpha: false });
     if (!ctx) {
       throw new Error("2d canvas unavailable");
@@ -34,26 +46,16 @@ export class CanvasRecordMixer {
     this.videos.length = 0;
 
     for (const v of videos) {
-      if (v && v.readyState >= 1) this.videos.push(v);
-    }
-    if (!this.videos.length) {
-      // Allow not-yet-ready videos — still attach and wait
-      for (const v of videos) {
-        if (v) this.videos.push(v);
-      }
+      if (v) this.videos.push(v);
     }
     if (!this.videos.length) {
       throw new Error("no preview videos for canvas mixer");
     }
 
-    // Single tile: prefer element.captureStream (real decoded frames)
-    if (
-      this.videos.length === 1 &&
-      typeof this.videos[0].captureStream === "function"
-    ) {
-      this.stream = this.videos[0].captureStream(fps || 25);
-      this.hasDrawnFrame = this.videos[0].readyState >= 2;
-      return this.stream;
+    // Fixed 2×2 board when we have multiple cams (max 4)
+    if (this.videos.length > 1) {
+      this.canvas.width = 1280;
+      this.canvas.height = 720;
     }
 
     this.ctx.fillStyle = "#12140f";
@@ -61,27 +63,45 @@ export class CanvasRecordMixer {
 
     const draw = () => {
       if (this.stopped) return;
-      const n = this.videos.length;
-      const cols = Math.ceil(Math.sqrt(n));
-      const rows = Math.ceil(n / cols);
+      const n = Math.min(this.videos.length, 4);
+      const cols = n <= 1 ? 1 : 2;
+      const rows = n <= 2 ? 1 : 2;
       const cw = this.canvas.width;
       const ch = this.canvas.height;
       const tw = cw / cols;
       const th = ch / rows;
       this.ctx.fillStyle = "#12140f";
       this.ctx.fillRect(0, 0, cw, ch);
-      this.videos.forEach((v, i) => {
+      // Empty slots stay dark (2×2 board)
+      if (n > 1) {
+        for (let i = 0; i < cols * rows; i++) {
+          const col = i % cols;
+          const row = Math.floor(i / cols);
+          this.ctx.strokeStyle = "rgba(255,255,255,0.08)";
+          this.ctx.strokeRect(col * tw + 0.5, row * th + 0.5, tw - 1, th - 1);
+        }
+      }
+      for (let i = 0; i < n; i++) {
+        const v = this.videos[i];
         const col = i % cols;
         const row = Math.floor(i / cols);
         try {
           if (v.readyState >= 2 && v.videoWidth > 0) {
-            this.ctx.drawImage(v, col * tw, row * th, tw, th);
+            drawVideoInTile(
+              this.ctx,
+              v,
+              col * tw,
+              row * th,
+              tw,
+              th,
+              this.rotateQuarterTurns,
+            );
             this.hasDrawnFrame = true;
           }
         } catch {
           /* ignore */
         }
-      });
+      }
       this.raf = requestAnimationFrame(draw);
     };
     draw();
@@ -110,14 +130,12 @@ export class CanvasRecordMixer {
     }
     if (!temps.length) throw new Error("no live video tracks for canvas mixer");
     const stream = this.startFromVideos(temps, fps);
-    // Keep host alive for the life of this mixer (cleared in stop)
     (this as unknown as { _host?: HTMLDivElement })._host = host;
     return stream;
   }
 
   waitForFrame(timeoutMs = 1500): Promise<boolean> {
     if (this.hasDrawnFrame) return Promise.resolve(true);
-    // captureStream path: wait until source video has pixels
     return new Promise((resolve) => {
       const start = Date.now();
       const tick = () => {
@@ -155,9 +173,6 @@ export class CanvasRecordMixer {
     if (this.raf) cancelAnimationFrame(this.raf);
     this.raf = 0;
     if (this.stream) {
-      // Only stop tracks we created via canvas — not the preview video's captureStream
-      // tracks if they are the same as the element stream... captureStream tracks
-      // should be stopped when we release the recorder source.
       for (const t of this.stream.getTracks()) {
         try {
           t.stop();
@@ -169,4 +184,35 @@ export class CanvasRecordMixer {
     }
     this.stopped = false;
   }
+}
+
+/** Draw a video into a destination tile with optional clockwise quarter-turns. */
+export function drawVideoInTile(
+  ctx: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+  quarterTurns: number,
+): void {
+  const turns = ((quarterTurns % 4) + 4) % 4;
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) return;
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(dx, dy, dw, dh);
+  ctx.clip();
+  ctx.translate(dx + dw / 2, dy + dh / 2);
+  if (turns) ctx.rotate((turns * Math.PI) / 2);
+
+  // Bounding box of the frame after rotation
+  const bw = turns % 2 === 1 ? vh : vw;
+  const bh = turns % 2 === 1 ? vw : vh;
+  const scale = Math.max(dw / bw, dh / bh);
+  ctx.scale(scale, scale);
+  ctx.drawImage(video, -vw / 2, -vh / 2);
+  ctx.restore();
 }

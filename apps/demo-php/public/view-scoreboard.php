@@ -9,7 +9,7 @@ $tatami = isset($_GET['tatami']) ? (string) $_GET['tatami'] : '';
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>VCC Scoreboard</title>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;600&family=Syne:wght@700&display=swap" rel="stylesheet" />
+  <?php require __DIR__ . '/partials/fonts.php'; ?>
   <link rel="stylesheet" href="/assets/ui/theme.css" />
   <style>
     body { margin: 0; }
@@ -54,6 +54,17 @@ $tatami = isset($_GET['tatami']) ? (string) $_GET['tatami'] : '';
       line-height: 0.95;
       margin-top: 0.35rem;
     }
+    .clock {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: clamp(2.75rem, 12vw, 5.5rem);
+      letter-spacing: 0.06em;
+      line-height: 1;
+      margin-top: 0.85rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .clock.is-running { color: var(--vcc-signal, #c4a35a); }
+    .clock.is-ended { color: #c43c22; }
     .clubs {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -104,6 +115,7 @@ $tatami = isset($_GET['tatami']) ? (string) $_GET['tatami'] : '';
         <div id="ao-club" style="text-align:left"></div>
       </div>
       <div class="score" id="score">0 — 0</div>
+      <div class="clock" id="clock">1:30</div>
       <div class="pulse-line" aria-hidden="true"></div>`;
 
     const session = createSession(window.__VCC_CONFIG__);
@@ -113,6 +125,67 @@ $tatami = isset($_GET['tatami']) ? (string) $_GET['tatami'] : '';
       autoJoinCode: window.__VCC_AUTO_CODE__ || undefined,
       kiosk: Boolean(window.__VCC_AUTO_CODE__),
     });
+
+    const clockEl = document.getElementById("clock");
+    let clockState = {
+      remainingMs: 90_000,
+      running: false,
+      endsAt: 0,
+    };
+    let clockRaf = 0;
+
+    function fmtClock(ms) {
+      const s = Math.max(0, Math.ceil(ms / 1000));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return `${m}:${String(r).padStart(2, "0")}`;
+    }
+
+    function clockLeft() {
+      if (clockState.running && clockState.endsAt) {
+        return Math.max(0, clockState.endsAt - Date.now());
+      }
+      return Math.max(0, clockState.remainingMs);
+    }
+
+    function paintClock() {
+      const left = clockLeft();
+      clockEl.textContent = fmtClock(left);
+      clockEl.classList.toggle("is-running", clockState.running && left > 0);
+      clockEl.classList.toggle("is-ended", left <= 0);
+    }
+
+    function stopClockTick() {
+      if (clockRaf) cancelAnimationFrame(clockRaf);
+      clockRaf = 0;
+    }
+
+    function tickClock() {
+      const left = clockLeft();
+      paintClock();
+      if (clockState.running && left <= 0) {
+        clockState.running = false;
+        clockState.remainingMs = 0;
+        clockState.endsAt = 0;
+        stopClockTick();
+        paintClock();
+        return;
+      }
+      if (clockState.running) clockRaf = requestAnimationFrame(tickClock);
+    }
+
+    function applyClock(p) {
+      if (!p) return;
+      clockState.remainingMs = Number(p.remainingMs) || 0;
+      clockState.running = Boolean(p.running);
+      clockState.endsAt = p.running && p.endsAt ? Number(p.endsAt) : 0;
+      if (clockState.running && !clockState.endsAt) {
+        clockState.endsAt = Date.now() + clockState.remainingMs;
+      }
+      stopClockTick();
+      paintClock();
+      if (clockState.running) clockRaf = requestAnimationFrame(tickClock);
+    }
 
     function applyCompetitors(p) {
       if (!p) return;
@@ -133,7 +206,12 @@ $tatami = isset($_GET['tatami']) ? (string) $_GET['tatami'] : '';
       if (m.name === "match.competitors" || m.name === "bout.state") {
         applyCompetitors(m.payload);
       }
+      if (m.name === "match.clock") {
+        applyClock(m.payload);
+      }
     });
+
+    paintClock();
 
     async function pollHost() {
       const tatami = window.__VCC_TATAMI__;

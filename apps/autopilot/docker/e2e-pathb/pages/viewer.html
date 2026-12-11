@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Path B E2E Viewer</title>
+</head>
+<body>
+  <h1>Viewer</h1>
+  <div id="status">boot</div>
+  <video id="remote" autoplay playsinline muted></video>
+  <pre id="log"></pre>
+  <script type="module">
+    const params = new URLSearchParams(location.search);
+    const wss = params.get("wss");
+    const code = (params.get("code") || "").toUpperCase();
+    const stun = params.get("stun") || "stun:autopilot:3478";
+    const statusEl = document.getElementById("status");
+    const logEl = document.getElementById("log");
+    const video = document.getElementById("remote");
+    window.__E2E__ = {
+      tracks: 0,
+      frames: 0,
+      lastFrameAt: 0,
+      errors: [],
+      status: "boot",
+    };
+    function log(m) {
+      logEl.textContent += m + "\n";
+    }
+    function setStatus(s) {
+      statusEl.textContent = s;
+      window.__E2E__.status = s;
+    }
+
+    // Load core from bridge token path vendor OR autopilot showcase assets
+    const coreUrl = params.get("core") || "/vendor/core/index.js";
+    const { createSession } = await import(coreUrl);
+
+    const catalog = [
+      { name: "score.updated", type: "state", delivery: "reliable" },
+      { name: "media.control", type: "event", delivery: "reliable" },
+    ];
+    const session = createSession({
+      signaling: { adapter: "websocket", url: wss },
+      media: { transport: "p2p", iceServers: [{ urls: stun }] },
+      allowedModes: ["1-1", "1-n", "n-1", "n-n"],
+      defaultMode: "1-n",
+      disconnectPolicy: "observer+view+self-leave",
+      groupTemplates: [{ id: "main", maxMembers: 8 }],
+      catalog,
+      featureConflict: {},
+    });
+    session.on("error", (e) => {
+      window.__E2E__.errors.push(e.code + ":" + e.message);
+      log("err " + e.code);
+    });
+    session.on("track", (ev) => {
+      window.__E2E__.tracks += 1;
+      video.srcObject = ev.stream;
+      setStatus("track");
+      log("track " + ev.publicationId);
+      const tick = () => {
+        if (video.readyState >= 2 && video.videoWidth > 0) {
+          window.__E2E__.frames += 1;
+          window.__E2E__.lastFrameAt = Date.now();
+          setStatus("receiving");
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+
+    setStatus("join");
+    await session.prepare();
+    await session.joinWithCode(code, "view");
+    setStatus("joined");
+    window.__E2E__.peerId = session.peerId;
+    log("joined " + session.peerId);
+  </script>
+</body>
+</html>

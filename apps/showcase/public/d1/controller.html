@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>D1 Control · Controller</title>
+  <link rel="stylesheet" href="../showcase.css" />
+  <link rel="stylesheet" href="../assets/ui/theme.css" />
+  <style>
+    .cue-bar { display:grid; gap:.5rem; margin-top:.75rem; }
+    .cue-bar button { font:inherit; padding:1rem; border:0; border-radius:3px; cursor:pointer; }
+  </style>
+</head>
+<body>
+  <header class="showcase-top">
+    <div>
+      <span class="showcase-tag">D1 · Controller</span>
+      <h1>Telefon vezérlő <span class="en">Phone controller — open on 2 devices</span></h1>
+    </div>
+  </header>
+  <div id="app"></div>
+  <script type="importmap">{"imports":{"@vcc/core":"../assets/core/index.js?v=ctrlresume1"}}</script>
+  <script type="module">
+    import { createSession } from "../assets/core/index.js?v=ctrlresume1";
+    import { mountController } from "../assets/ui/index.js?v=ctrlresume1";
+    import { buildVccConfig } from "../js/config.mjs?v=ctrlresume1";
+
+    const params = new URLSearchParams(location.search);
+    let stored = "";
+    try {
+      stored = (localStorage.getItem("vcc.controller.lastSessionCode") || "")
+        .trim()
+        .toUpperCase();
+    } catch {
+      /* ignore */
+    }
+    const autoCode =
+      params.get("code")?.trim().toUpperCase() || stored || "";
+    const session = createSession(buildVccConfig(params));
+    const unmount = mountController(document.getElementById("app"), session, {
+      title: "D1 Control",
+      mode: "score",
+      autoJoinCode: autoCode || undefined,
+      compact: Boolean(autoCode),
+    });
+
+    const cues = [
+      { id: "go", hu: "Rajt!", en: "Go!", hero: "GO" },
+      { id: "pause", hu: "Szünet", en: "Pause", hero: "PAUSE" },
+      { id: "next", hu: "Következő", en: "Next slide", hero: "NEXT" },
+    ];
+
+    const rail = document.createElement("div");
+    rail.className = "vcc-panel cue-bar";
+    rail.innerHTML = `<div class="vcc-live">CUES · JELZÉSEK</div>`;
+    for (const c of cues) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.style.background = "#1d4f91";
+      btn.style.color = "#fff";
+      btn.textContent = `${c.hu} · ${c.en}`;
+      btn.addEventListener("click", () => {
+        void session.send({
+          name: "demo.cue",
+          to: "*",
+          payload: { text: `${c.hu} · ${c.en}`, hero: c.hero, id: c.id },
+        });
+      });
+      rail.append(btn);
+    }
+    document.querySelector("#app .vcc-controller")?.append(rail);
+
+    // Do NOT destroy() on pagehide — mobile fires pagehide on Wi‑Fi flaps and
+    // destroy() sets intentionalClose, which kills auto-reconnect / session.resume.
+    // Real navigation: browser tears down the socket; soft-detach + resume still work.
+    window.addEventListener("beforeunload", () => {
+      unmount();
+    });
+  </script>
+</body>
+</html>

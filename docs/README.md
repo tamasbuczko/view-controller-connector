@@ -1,5 +1,12 @@
 # View–Controller Connector (VCC) — dokumentáció
 
+## Embed (A3) — gyors útvonal
+
+1. **[quickstart.md](quickstart.md)** — Observer + View + Controller (~50 sor)  
+2. **[catalog-cookbook.md](catalog-cookbook.md)** — 5 catalog üzenet  
+3. **[embed-api.md](embed-api.md)** — PHP / host bekötés  
+4. Minták: [`../examples/vanilla`](../examples/vanilla) · [`../examples/php`](../examples/php) · [`../examples/react`](../examples/react)
+
 ## Olvasási sorrend (tervezés lezárásához)
 
 1. **[decisions.md](decisions.md)** — megállapodások + miértek  
@@ -25,10 +32,15 @@
 | [use-cases.md](use-cases.md) | Flow + karate |
 | [pairing.md](pairing.md) | Kód, QR, ConnectionMode |
 | [message-protocol.md](message-protocol.md) | Üzenetek, routing, delivery |
+| [quickstart.md](quickstart.md) | **Embed gyorsindítás** (A3) |
+| [catalog-cookbook.md](catalog-cookbook.md) | Catalog receptek (A3) |
 | [embed-api.md](embed-api.md) | PHP / host bekötés |
 | [demo-ux.md](demo-ux.md) | **Demó UX/UI terv** |
 | [mvp.md](mvp.md) | Scope + acceptance |
-| [market-notes.md](market-notes.md) | Piac / VAR jegyzet |
+| [market-notes.md](market-notes.md) | Piac / wedge / GTM döntések |
+| [autopilot-master-plan.md](autopilot-master-plan.md) | **Autopilot mesterterv** — megvalósítás + marketing + demó |
+| [autopilot-one-pager.md](autopilot-one-pager.md) | One-pager (A0) |
+| [../apps/autopilot/README.md](../apps/autopilot/README.md) | Autopilot runtime indítás (A1) |
 | [competition-week1.md](competition-week1.md) | **Élő versenyteszt** + `/comp/` demó runbook |
 | [competition-source.md](competition-source.md) | Fixture / későbbi kiai.hu adapter szerződés |
 | [security.md](security.md) | **Security first**, titkok, runtime elvek |
