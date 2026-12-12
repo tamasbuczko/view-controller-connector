@@ -1,8 +1,12 @@
 /**
- * A6 sensor bridge — catalog-shaped sensor.updated.
- * - If MQTT_URL is set: publish JSON to MQTT_PUBLISH_TOPIC (default sensors/demo/state)
- * - Else if BRIDGE_INGEST_URL: HTTP POST
- * - Else: print sample and exit 0 (scaffold)
+ * A6 sensor bridge — MQTT/HTTP → catalog `sensor.updated`.
+ *
+ * Modes:
+ *  1) MQTT_URL set → subscribe MQTT_TOPIC; each message → catalog shape
+ *     then POST BRIDGE_INGEST_URL (if set) or print (minimal live path)
+ *  2) MQTT_URL + MQTT_ONCE=1 → one publish to MQTT_PUBLISH_TOPIC (probe)
+ *  3) BRIDGE_INGEST_URL only → one HTTP POST of a demo sample
+ *  4) neither → print sample + next-step hints, exit 0
  */
 import { createRequire } from "node:module";
 
@@ -15,49 +19,126 @@ const MQTT_URL = process.env.MQTT_URL ?? "";
 const MQTT_TOPIC = process.env.MQTT_TOPIC ?? "sensors/+/state";
 const MQTT_PUBLISH_TOPIC =
   process.env.MQTT_PUBLISH_TOPIC ?? "sensors/demo/state";
+const MQTT_ONCE = process.env.MQTT_ONCE === "1" || process.env.MQTT_ONCE === "true";
 const INGEST_URL = process.env.BRIDGE_INGEST_URL ?? "";
+const RUN_MS = Number(process.env.BRIDGE_MQTT_RUN_MS ?? 0);
 
-const catalogMessage = {
-  name: "sensor.updated",
-  to: "*",
-  payload: {
-    sensorId: SENSOR_ID,
-    unit: SENSOR_UNIT,
-    value: SENSOR_VALUE,
-    ts: Date.now(),
-  },
-};
+function sampleMessage() {
+  return {
+    name: "sensor.updated",
+    to: "*",
+    payload: {
+      sensorId: SENSOR_ID,
+      unit: SENSOR_UNIT,
+      value: SENSOR_VALUE,
+      ts: Date.now(),
+    },
+  };
+}
+
+/** Accept raw sensor JSON or already-wrapped catalog message. */
+function toCatalogMessage(raw, topic = "") {
+  let body = raw;
+  if (typeof raw === "string") {
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!body || typeof body !== "object") return null;
+  if (body.name === "sensor.updated" && body.payload) {
+    return {
+      name: "sensor.updated",
+      to: body.to ?? "*",
+      payload: {
+        sensorId: String(body.payload.sensorId ?? SENSOR_ID),
+        unit: String(body.payload.unit ?? SENSOR_UNIT),
+        value: Number(body.payload.value),
+        ts: Number(body.payload.ts ?? Date.now()),
+      },
+    };
+  }
+  const sensorId =
+    body.sensorId ??
+    body.id ??
+    (topic ? topic.split("/").filter(Boolean).slice(-2).join("-") : SENSOR_ID);
+  const value = body.value ?? body.temp ?? body.temperature;
+  if (value == null || Number.isNaN(Number(value))) return null;
+  return {
+    name: "sensor.updated",
+    to: "*",
+    payload: {
+      sensorId: String(sensorId),
+      unit: String(body.unit ?? SENSOR_UNIT),
+      value: Number(value),
+      ts: Number(body.ts ?? Date.now()),
+    },
+  };
+}
+
+async function loadMqtt() {
+  try {
+    return await import("mqtt");
+  } catch {
+    try {
+      const require = createRequire(import.meta.url);
+      const resolved = require.resolve("mqtt");
+      return await import(resolved);
+    } catch {
+      return null;
+    }
+  }
+}
+
+async function postIngest(msg) {
+  if (!INGEST_URL) return false;
+  const res = await fetch(INGEST_URL, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(msg),
+  });
+  console.log(`[vcc-bridge-mqtt] POST ${INGEST_URL} → HTTP ${res.status}`);
+  if (!res.ok) throw new Error(`ingest HTTP ${res.status}`);
+  return true;
+}
+
+function emitCatalog(msg, source) {
+  console.log(`[vcc-bridge-mqtt] ${source} → catalog:`);
+  console.log(JSON.stringify(msg, null, 2));
+  return postIngest(msg).catch((err) => {
+    console.error(`[vcc-bridge-mqtt] ingest failed: ${err?.message ?? err}`);
+    return false;
+  });
+}
 
 console.log("[vcc-bridge-mqtt] bridge starting");
 console.log(
-  `[vcc-bridge-mqtt] MQTT: url=${MQTT_URL || "(unset)"} subscribe=${MQTT_TOPIC} publish=${MQTT_PUBLISH_TOPIC}`,
+  `[vcc-bridge-mqtt] MQTT: url=${MQTT_URL || "(unset)"} topic=${MQTT_TOPIC} once=${MQTT_ONCE ? 1 : 0}`,
 );
-console.log("[vcc-bridge-mqtt] catalog message:");
-console.log(JSON.stringify(catalogMessage, null, 2));
+console.log(`[vcc-bridge-mqtt] ingest=${INGEST_URL || "(print only)"}`);
 
-if (MQTT_URL) {
-  try {
-    let mqtt;
+if (!MQTT_URL && !INGEST_URL) {
+  const msg = sampleMessage();
+  console.log("[vcc-bridge-mqtt] sample (dry-run):");
+  console.log(JSON.stringify(msg, null, 2));
+  console.log("");
+  console.log("Next steps:");
+  console.log("  set MQTT_URL=mqtt://127.0.0.1:1883   # subscribe sensors/+/state");
+  console.log("  set BRIDGE_INGEST_URL=http://host/ingest  # forward catalog JSON");
+  console.log("  set MQTT_ONCE=1                      # publish one probe instead");
+  console.log("  See docs/a6-mqtt-live.md");
+  process.exitCode = 0;
+} else if (MQTT_URL) {
+  const mqtt = await loadMqtt();
+  if (!mqtt?.connect) {
+    console.error(
+      "[vcc-bridge-mqtt] mqtt package missing — pnpm add mqtt --filter @vcc/bridge-mqtt",
+    );
+    process.exitCode = 1;
+  } else if (MQTT_ONCE) {
+    const msg = sampleMessage();
     try {
-      mqtt = await import("mqtt");
-    } catch {
-      // Optional dep from apps/bridge/a6-live or hoist — try createRequire paths
-      const require = createRequire(import.meta.url);
-      try {
-        mqtt = await import(
-          createRequire(import.meta.url).resolve("mqtt")
-        );
-      } catch {
-        mqtt = null;
-      }
-      void require;
-    }
-    if (!mqtt?.connect) {
-      console.error(
-        "[vcc-bridge-mqtt] mqtt package not installed — run: npm install mqtt --prefix apps/bridge/a6-live",
-      );
-      process.exitCode = 1;
-    } else {
       await new Promise((resolve, reject) => {
         const client = mqtt.connect(MQTT_URL);
         const timer = setTimeout(() => {
@@ -68,45 +149,85 @@ if (MQTT_URL) {
         client.on("connect", () => {
           client.publish(
             MQTT_PUBLISH_TOPIC,
-            JSON.stringify(catalogMessage),
+            JSON.stringify(msg.payload),
             { qos: 1 },
             (err) => {
               clearTimeout(timer);
               client.end(true);
               if (err) reject(err);
               else {
-                console.log(
-                  `[vcc-bridge-mqtt] published → ${MQTT_PUBLISH_TOPIC}`,
-                );
+                console.log(`[vcc-bridge-mqtt] published → ${MQTT_PUBLISH_TOPIC}`);
                 resolve();
               }
             },
           );
         });
       });
+      await emitCatalog(msg, "mqtt-once");
       process.exitCode = 0;
+    } catch (err) {
+      console.error(`[vcc-bridge-mqtt] MQTT once failed: ${err?.message ?? err}`);
+      process.exitCode = 1;
     }
-  } catch (err) {
-    console.error(`[vcc-bridge-mqtt] MQTT failed: ${err?.message ?? err}`);
-    process.exitCode = 1;
-  }
-} else if (INGEST_URL) {
-  try {
-    const res = await fetch(INGEST_URL, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(catalogMessage),
+  } else {
+    // Subscribe loop — minimal live path
+    let count = 0;
+    const client = mqtt.connect(MQTT_URL);
+    const stop = () => {
+      try {
+        client.end(true);
+      } catch {
+        /* ignore */
+      }
+      console.log(`[vcc-bridge-mqtt] stopped after ${count} message(s)`);
+      process.exit(process.exitCode ?? 0);
+    };
+    client.on("error", (err) => {
+      console.error(`[vcc-bridge-mqtt] MQTT error: ${err?.message ?? err}`);
+      process.exitCode = 1;
+      stop();
     });
-    console.log(`[vcc-bridge-mqtt] POST ${INGEST_URL} → HTTP ${res.status}`);
-    process.exitCode = res.ok ? 0 : 1;
-  } catch (err) {
-    console.error(`[vcc-bridge-mqtt] POST failed: ${err?.message ?? err}`);
-    process.exitCode = 1;
+    client.on("connect", () => {
+      console.log(`[vcc-bridge-mqtt] subscribed ${MQTT_TOPIC}`);
+      client.subscribe(MQTT_TOPIC, { qos: 1 }, (err) => {
+        if (err) {
+          console.error(`[vcc-bridge-mqtt] subscribe failed: ${err.message}`);
+          process.exitCode = 1;
+          stop();
+        }
+      });
+    });
+    client.on("message", (topic, buf) => {
+      const msg = toCatalogMessage(buf.toString("utf8"), topic);
+      if (!msg) {
+        console.warn(`[vcc-bridge-mqtt] skip non-sensor payload on ${topic}`);
+        return;
+      }
+      count += 1;
+      void emitCatalog(msg, `mqtt:${topic}`);
+      if (RUN_MS <= 0 && !INGEST_URL) {
+        // First message then exit if no long-run / ingest (CI-friendly)
+        process.exitCode = 0;
+        stop();
+      }
+    });
+    if (RUN_MS > 0) {
+      setTimeout(() => {
+        process.exitCode = 0;
+        stop();
+      }, RUN_MS);
+    }
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
   }
 } else {
-  console.log("");
-  console.log("Next steps:");
-  console.log("  set MQTT_URL=mqtt://127.0.0.1:1883  (publishes sensor.updated JSON)");
-  console.log("  or BRIDGE_INGEST_URL for HTTP relay");
-  process.exitCode = 0;
+  // HTTP-only demo POST
+  try {
+    const msg = sampleMessage();
+    await emitCatalog(msg, "http-demo");
+    process.exitCode = 0;
+  } catch (err) {
+    console.error(`[vcc-bridge-mqtt] ${err?.message ?? err}`);
+    process.exitCode = 1;
+  }
 }

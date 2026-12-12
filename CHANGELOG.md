@@ -4,18 +4,29 @@ All notable changes to this monorepo follow [Semantic Versioning](https://semver
 
 ## [Unreleased]
 
-### Added (A6 — RTSP bridge Path B)
+### Added (A2 — Wi‑Fi gate + backpressure)
 
-- `apps/bridge/rtsp`: ffmpeg HLS → loopback Controller → `publishMedia`
-- Fail-closed join (session code / pair token), `127.0.0.1` + access token
-- Config unit tests: `node --test apps/bridge/rtsp/src/config.test.mjs`
+- Signaling heartbeat (5 s ping / 10 s pong) + soft-detach on half-open sockets
+- Controller hard-refresh resume (`prepare` wait + mount restore)
+- Encoder backpressure: outbound congestion, DC buffer wait, HLS trim (Path B)
+- §0.1 soak harness: `docs/a2-stutter-soak.md`, `view.html?soak=1`
 
-### Added (A3 — Embed SDK + docs)
+### Added (A6 — bridges)
 
-- `docs/quickstart.md`, `docs/catalog-cookbook.md`
+- Path B RTSP: ffmpeg HLS → loopback Controller → `publishMedia` + Docker E2E 11/11
+- MQTT bridge: subscribe → catalog `sensor.updated` (+ optional HTTP ingest)
+- Checklists: `docs/a6-browser-exit.md`, `docs/a6-mqtt-live.md`
+
+### Added (A3 / A4 docs)
+
+- `docs/embed-api.md` polish, `docs/a3-release.md` cold-dev / publish checklist
+- `docs/a4-demo-script.md` — 5‑minute M4 showcase rehearsal
 - Host samples: `examples/vanilla`, `examples/php`, `examples/react`
 - Offline licence soft-fail: `packages/core/src/licence.ts`, `licence.example.json`
-- Root scripts: `example:vanilla`, `example:php`, `example:assets`
+
+### Added (A1)
+
+- `scripts/pack-autopilot-smoke.mjs` — portable pack layout smoke
 
 ## [0.1.0] — 2026-11
 

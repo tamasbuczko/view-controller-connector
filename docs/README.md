@@ -4,7 +4,7 @@
 
 1. **[quickstart.md](quickstart.md)** — Observer + View + Controller (~50 sor)  
 2. **[catalog-cookbook.md](catalog-cookbook.md)** — 5 catalog üzenet  
-3. **[embed-api.md](embed-api.md)** — PHP / host bekötés  
+3. **[embed-api.md](embed-api.md)** — PHP / host bekötés ([a3-release.md](a3-release.md))  
 4. Minták: [`../examples/vanilla`](../examples/vanilla) · [`../examples/php`](../examples/php) · [`../examples/react`](../examples/react)
 
 ## Olvasási sorrend (tervezés lezárásához)

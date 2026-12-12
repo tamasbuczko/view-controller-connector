@@ -15,6 +15,7 @@
     "dev:lan-stun": "node ./scripts/lan-stun.mjs",
     "autopilot": "node ./apps/autopilot/src/index.mjs",
     "autopilot:pack": "node ./scripts/pack-autopilot.mjs",
+    "autopilot:pack:smoke": "node ./scripts/pack-autopilot-smoke.mjs",
     "showcase": "pnpm --filter @vcc/showcase start",
     "bridge:rtsp": "node ./apps/bridge/rtsp/src/index.mjs",
     "bridge:mqtt": "node ./apps/bridge/mqtt/src/index.mjs",

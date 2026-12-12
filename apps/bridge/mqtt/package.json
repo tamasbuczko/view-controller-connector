@@ -2,10 +2,13 @@
   "name": "@vcc/bridge-mqtt",
   "private": true,
   "version": "0.1.0",
-  "description": "A6 scaffold — MQTT/HTTP sensor → catalog sensor.updated (stub)",
+  "description": "A6 — MQTT/HTTP sensor → catalog sensor.updated",
   "type": "module",
   "scripts": {
     "start": "node ./src/index.mjs"
+  },
+  "dependencies": {
+    "mqtt": "^5.10.1"
   },
   "engines": {
     "node": ">=20"

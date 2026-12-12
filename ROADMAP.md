@@ -23,10 +23,10 @@ v0.1 core (S0–S12) remains DONE per [docs/README.md](docs/README.md).
 | ID | Item | Notes |
 |----|------|--------|
 | **A2** | **Bitrate / stutter backpressure (soak)** | Core encoder steps + outbound congestion + DC/HLS trim wired; soak harness: `docs/a2-stutter-soak.md` + `view.html?soak=1` — run **5→30 min** live |
-| **A3** | **Embed docs package** | Semver npm release, changelog discipline, cold-dev &lt;4 h exit test; polish [embed-api.md](docs/embed-api.md) |
+| **A3** | **Embed npm publish** | Docs polished ([embed-api.md](docs/embed-api.md), [a3-release.md](docs/a3-release.md)); remaining: registry publish + cold-dev &lt;4 h timer |
 | **A4** | **Showcase demos to “exit”** | Rehearse [docs/a4-demo-script.md](docs/a4-demo-script.md) (M4, 5 min D1–D3); kiosk polish; gateway `/showcase/` hardening |
-| **A6** | **Bridge RTSP scaffold → exit** | [docs/a6-browser-exit.md](docs/a6-browser-exit.md) — real Observer code + View track; then **Path A** native ingest; MQTT `sensor.updated` stub → minimal live |
-| **A1** | **Release polish** | Signed Windows MSI, tray peer Kick, diagnosztika zip export |
+| **A6** | **Bridge exit** | [a6-browser-exit.md](docs/a6-browser-exit.md) live Path B; [a6-mqtt-live.md](docs/a6-mqtt-live.md) subscribe path wired; remaining: host ingest→`session.send`, **Path A** |
+| **A1** | **Release polish** | `pnpm autopilot:pack:smoke` added; remaining: signed MSI, tray Kick, diagnosztika zip |
 | **A5** | **Linux parity** | NUC PoC: A1 test PASS on Compose |
 | **A7–A8** | TURN option, v1.0 tag | Optional Coturn; acceptance + security CVE scan |
 
