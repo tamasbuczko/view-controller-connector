@@ -191,7 +191,11 @@ importers:
         specifier: ^5.10.3
         version: 5.17.0
 
-  apps/bridge/mqtt: {}
+  apps/bridge/mqtt:
+    dependencies:
+      mqtt:
+        specifier: ^5.10.1
+        version: 5.17.0
 
   apps/bridge/rtsp:
     dependencies:
