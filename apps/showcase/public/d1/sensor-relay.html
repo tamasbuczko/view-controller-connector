@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>D1 · Sensor relay (MQTT host ingest → session.send)</title>
+  <link rel="stylesheet" href="../showcase.css" />
+  <link rel="stylesheet" href="../assets/ui/theme.css" />
+</head>
+<body>
+  <header class="showcase-top">
+    <div>
+      <span class="showcase-tag">D1 · Sensor relay</span>
+      <h1>MQTT ingest → View <span class="en">Host bridge Controller</span></h1>
+    </div>
+  </header>
+  <div id="app"></div>
+  <pre id="log" class="showcase-log" style="margin:1rem;padding:1rem;max-height:40vh;overflow:auto;font:12px/1.4 ui-monospace,monospace;background:#111;color:#ddd"></pre>
+  <script type="importmap">{"imports":{"@vcc/core":"../assets/core/index.js"}}</script>
+  <script type="module">
+    import { createSession } from "../assets/core/index.js";
+    import { mountController } from "../assets/ui/index.js";
+    import { buildVccConfig } from "../js/config.mjs";
+
+    const params = new URLSearchParams(location.search);
+    const autoCode = params.get("code")?.trim().toUpperCase() || "";
+    const ingestBase =
+      params.get("ingest")?.trim() ||
+      "http://127.0.0.1:8790";
+    const token = params.get("token")?.trim() || "";
+    const logEl = document.getElementById("log");
+    const log = (line) => {
+      logEl.textContent += `${new Date().toISOString().slice(11, 19)} ${line}\n`;
+      logEl.scrollTop = logEl.scrollHeight;
+    };
+
+    const session = createSession(buildVccConfig(params));
+    mountController(document.getElementById("app"), session, {
+      title: "Sensor relay",
+      autoJoinCode: autoCode || undefined,
+    });
+
+    let lastSeq = 0;
+    let sending = false;
+
+    async function flushNewer() {
+      if (session.status !== "active" || sending) return;
+      const q = new URL(`${ingestBase.replace(/\/$/, "")}/ingest/sensor/latest`);
+      q.searchParams.set("after", String(lastSeq));
+      if (token) q.searchParams.set("token", token);
+      let data;
+      try {
+        const res = await fetch(q);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        data = await res.json();
+      } catch (e) {
+        log(`poll fail: ${e.message || e}`);
+        return;
+      }
+      const items = Array.isArray(data.newer) ? data.newer : [];
+      if (!items.length && data.latest?.seq > lastSeq) items.push(data.latest);
+      for (const entry of items) {
+        if (!entry?.message || entry.seq <= lastSeq) continue;
+        sending = true;
+        try {
+          await session.send(entry.message);
+          lastSeq = entry.seq;
+          const p = entry.message.payload || {};
+          log(`send sensor.updated ${p.sensorId}=${p.value}${p.unit || ""} (seq ${entry.seq})`);
+        } catch (e) {
+          log(`send fail: ${e.message || e}`);
+          break;
+        } finally {
+          sending = false;
+        }
+      }
+    }
+
+    session.on("status", (s) => {
+      log(`session ${s}`);
+      if (s === "active") void flushNewer();
+    });
+
+    setInterval(() => void flushNewer(), 750);
+    log(`ingest ${ingestBase} — join with ?code=SESSION`);
+  </script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+# Optional A7 TURN overlay — not required for default Autopilot.
+# Usage (after setting VCC_LAN_IP + VCC_TURN_PASS):
+#   docker compose -f apps/autopilot/docker/docker-compose.yml \
+#     -f apps/autopilot/docker/docker-compose.turn.yml up --build
+#
+# Wire VCC_TURN_* into client iceServers separately (see docs/a7-turn.md).
+services:
+  coturn:
+    image: coturn/coturn:4.6
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      DETECT_EXTERNAL_IP: "yes"
+    command:
+      - -n
+      - --log-file=stdout
+      - --fingerprint
+      - --lt-cred-mech
+      - --user=${VCC_TURN_USER:-vcc}:${VCC_TURN_PASS:?set VCC_TURN_PASS}
+      - --realm=${VCC_TURN_REALM:-vcc.local}
+      - --listening-port=3478
+      - --tls-listening-port=5349
+  autopilot:
+    environment:
+      VCC_TURN_URLS: ${VCC_TURN_URLS:-}
+      VCC_TURN_USERNAME: ${VCC_TURN_USER:-vcc}
+      VCC_TURN_CREDENTIAL: ${VCC_TURN_PASS:-}

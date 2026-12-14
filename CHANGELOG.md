@@ -4,6 +4,19 @@ All notable changes to this monorepo follow [Semantic Versioning](https://semver
 
 ## [Unreleased]
 
+### Added (A6 — Path A scaffold + MQTT host ingest)
+
+- Path A stub: `apps/bridge/rtsp/src/path-a.mjs`, `docs/a6-path-a.md`, `pnpm bridge:rtsp:path-a`
+- MQTT host ingest listen: `BRIDGE_INGEST_LISTEN=1` (`ingest-server.mjs`)
+- Showcase `d1/sensor-relay.html` → `session.send`; D1 View shows `sensor.updated`
+
+### Added (A1 / A5 / A7 docs + smoke)
+
+- `docs/a1-release-polish.md` — MSI / tray Kick / diagnostics zip backlog
+- `docs/a5-linux-compose.md` + `pnpm a5:compose-check`
+- `docs/a7-turn.md` + `docker-compose.turn.yml` Coturn overlay
+- Showcase gateway hardening headers (`nosniff`, `SAMEORIGIN`)
+
 ### Added (A2 — Wi‑Fi gate + backpressure)
 
 - Signaling heartbeat (5 s ping / 10 s pong) + soft-detach on half-open sockets

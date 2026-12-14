@@ -192,7 +192,7 @@ UI: kiosk mód, angol + magyar, „Demo reset” gomb.
 
 ### A6 — Bridge v0.1 — IP cam + „generic sensor” (3–4 hét) — P1
 
-**Státusz:** RTSP **Path B** működik — ffmpeg HLS → loopback Controller (`publishMedia`) → Autopilot; fail-closed join + 127.0.0.1 token. MQTT továbbra is stub. Path A (native Node WebRTC) hátra.
+**Státusz:** RTSP **Path B** működik — ffmpeg HLS → loopback Controller (`publishMedia`) → Autopilot; fail-closed join + 127.0.0.1 token. MQTT: subscribe + **host ingest listen** → showcase `sensor-relay` → `session.send` (View). Path A: stub + design (`docs/a6-path-a.md`); native track adapter hátra.
 
 | Bridge | Bemenet | Kimenet |
 |--------|---------|---------|

@@ -46,6 +46,9 @@ function serveShowcaseFile(url, res, showcaseRoot) {
   res.writeHead(200, {
     "content-type": MIME[ext] || "application/octet-stream",
     "cache-control": "no-store",
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "no-referrer",
+    "x-frame-options": "SAMEORIGIN",
   });
   createReadStream(fileAbs).pipe(res);
   return true;

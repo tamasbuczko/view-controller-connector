@@ -18,22 +18,34 @@ Concise status snapshot. Detail: [docs/autopilot-master-plan.md](docs/autopilot-
 
 v0.1 core (S0–S12) remains DONE per [docs/README.md](docs/README.md).
 
-## Remaining (open)
+## Scaffolded (agent-side; live device still open)
 
 | ID | Item | Notes |
 |----|------|--------|
-| **A2** | **Bitrate / stutter backpressure (soak)** | Core encoder steps + outbound congestion + DC/HLS trim wired; soak harness: `docs/a2-stutter-soak.md` + `view.html?soak=1` — run **5→30 min** live |
-| **A3** | **Embed npm publish** | Docs polished ([embed-api.md](docs/embed-api.md), [a3-release.md](docs/a3-release.md)); remaining: registry publish + cold-dev &lt;4 h timer |
-| **A4** | **Showcase demos to “exit”** | Rehearse [docs/a4-demo-script.md](docs/a4-demo-script.md) (M4, 5 min D1–D3); kiosk polish; gateway `/showcase/` hardening |
-| **A6** | **Bridge exit** | [a6-browser-exit.md](docs/a6-browser-exit.md) live Path B; [a6-mqtt-live.md](docs/a6-mqtt-live.md) subscribe path wired; remaining: host ingest→`session.send`, **Path A** |
-| **A1** | **Release polish** | `pnpm autopilot:pack:smoke` added; remaining: signed MSI, tray Kick, diagnosztika zip |
-| **A5** | **Linux parity** | NUC PoC: A1 test PASS on Compose |
-| **A7–A8** | TURN option, v1.0 tag | Optional Coturn; acceptance + security CVE scan |
+| **A6 Path A** | Stub + design | [docs/a6-path-a.md](docs/a6-path-a.md), `pnpm bridge:rtsp:path-a` — refuses until `VCC_PATH_A=1` + wrtc + track adapter |
+| **A6 MQTT ingest** | Host → `session.send` | `BRIDGE_INGEST_LISTEN=1` + [d1/sensor-relay.html](apps/showcase/public/d1/sensor-relay.html); View shows `sensor.updated` |
+| **A1 polish docs** | MSI / Kick / diag zip | [docs/a1-release-polish.md](docs/a1-release-polish.md) |
+| **A5 Compose check** | Offline smoke | `pnpm a5:compose-check` + [docs/a5-linux-compose.md](docs/a5-linux-compose.md) |
+| **A7 TURN overlay** | Coturn compose | [docs/a7-turn.md](docs/a7-turn.md), `docker-compose.turn.yml` |
+| **A4 gateway** | Showcase headers | `nosniff` / `SAMEORIGIN` on `/showcase/` |
 
-## Suggested next priorities
+## Remaining (open — mostly live / release)
 
-1. **Close A2** — run `d1/view.html?code=…&soak=1&minutes=30` (§0.1); commit backpressure+soak if PASS; update §7.
-2. **A6 browser exit** — follow [docs/a6-browser-exit.md](docs/a6-browser-exit.md) (mint code + Path B `publishMedia` on View).
-3. **A4 demó script** — rehearse [docs/a4-demo-script.md](docs/a4-demo-script.md) 3× hideg közönség előtt.
-4. **A3 release** — publish `@vcc/core` + versioned artifacts; run cold quickstart timer.
-5. **A1 packaging** — `pnpm autopilot:pack` smoke on clean Windows host; MSI/signed backlog.
+| ID | Item | Notes |
+|----|------|--------|
+| **A2** | **Bitrate / stutter soak** | Wired; run **5→30 min** live (`docs/a2-stutter-soak.md`) |
+| **A3** | **Embed npm publish** | Registry publish + cold-dev &lt;4 h timer |
+| **A4** | **Showcase demó exit** | Rehearse [a4-demo-script.md](docs/a4-demo-script.md) |
+| **A6** | **Live bridge confirm** | Path B browser exit; MQTT POST→View on LAN; Path A full impl |
+| **A1** | **Signed MSI + tray** | Implement backlog in a1-release-polish |
+| **A5** | **Linux NUC PASS** | Compose up + A1 join on device |
+| **A7–A8** | TURN live + v1.0 | Wire ICE; acceptance + CVE scan |
+
+## Suggested next priorities (user / device)
+
+1. **A2 soak** — `d1/view.html?code=…&soak=1&minutes=30`
+2. **A6 MQTT** — `BRIDGE_INGEST_LISTEN=1` + sensor-relay + View
+3. **A6 Path B** — [a6-browser-exit.md](docs/a6-browser-exit.md)
+4. **A4 demó** — [a4-demo-script.md](docs/a4-demo-script.md)
+5. **A5 NUC** — Compose up after `pnpm a5:compose-check`
+6. **A3 publish** — npm + cold quickstart timer

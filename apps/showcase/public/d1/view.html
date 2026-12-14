@@ -38,6 +38,7 @@
       <div class="vcc-live">LIVE DISPLAY</div>
       <div class="d1-hero" id="hero">VCC</div>
       <div class="d1-score" id="score">0 — 0</div>
+      <div class="d1-sensor" id="sensor" style="opacity:.85;font-size:1.1rem;margin-top:.5rem">—</div>
       <div class="d1-cue" id="cue">Várakozás vezérlésre · Waiting for controllers</div>`;
 
     const session = createSession(config);
@@ -52,6 +53,13 @@
       if (m.name === "score.updated" && m.payload) {
         const p = m.payload;
         document.getElementById("score").textContent = `${p.aka ?? 0} — ${p.ao ?? 0}`;
+      }
+      if (m.name === "sensor.updated" && m.payload) {
+        const p = m.payload;
+        const id = p.sensorId ?? "sensor";
+        const unit = p.unit ?? "";
+        document.getElementById("sensor").textContent =
+          `${id}: ${p.value}${unit ? ` ${unit}` : ""}`;
       }
       if (m.name === "demo.cue" && m.payload?.text) {
         document.getElementById("cue").textContent = String(m.payload.text);

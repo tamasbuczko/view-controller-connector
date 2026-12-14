@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "start": "node ./src/index.mjs",
+    "path-a": "node ./src/path-a.mjs",
     "test": "node --test ./src/config.test.mjs",
     "vendor:hls": "node ./scripts/vendor-hls.mjs"
   },
